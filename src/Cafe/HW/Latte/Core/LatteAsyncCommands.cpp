@@ -80,6 +80,7 @@ void LatteAsyncCommands_queueForceTextureReadback(MPTR physAddr, MPTR mipAddr, u
 	LatteAsyncCommandQueue.push(asyncCommand);
 	s_pendingAsyncCommands.fetch_add(1, std::memory_order_release);
 	swl_gpuAsyncCommands.UnlockWrite();
+	LatteThread_WakeUp();
 }
 
 void LatteAsyncCommands_queueDeleteShader(uint64 shaderBaseHash, uint64 shaderAuxHash, LatteConst::ShaderType shaderType)
@@ -96,6 +97,7 @@ void LatteAsyncCommands_queueDeleteShader(uint64 shaderBaseHash, uint64 shaderAu
 	LatteAsyncCommandQueue.push(asyncCommand);
 	s_pendingAsyncCommands.fetch_add(1, std::memory_order_release);
 	swl_gpuAsyncCommands.UnlockWrite();
+	LatteThread_WakeUp();
 }
 
 void LatteAsyncCommand_queueTextureCopy(const LatteSurfaceCopyParam& src, const LatteSurfaceCopyParam& dst, const LatteSurfaceCopyRect& rect)
@@ -111,6 +113,7 @@ void LatteAsyncCommand_queueTextureCopy(const LatteSurfaceCopyParam& src, const 
 	LatteAsyncCommandQueue.push(asyncCommand);
 	s_pendingAsyncCommands.fetch_add(1, std::memory_order_release);
 	swl_gpuAsyncCommands.UnlockWrite();
+	LatteThread_WakeUp();
 }
 
 void LatteAsyncCommands_waitUntilAllProcessed()
