@@ -1068,8 +1068,10 @@ bool PipelineCompiler::Compile(bool forceCompile, bool isRenderThread, bool show
 	}
 	else
 	{
-		cemuLog_log(LogType::Force, "Failed to create graphics pipeline. Error {} (stages={} geometry={} topology={} discard={})",
-			(sint32)result, pipelineInfo.stageCount, m_vkGeometryShader != nullptr, (sint32)inputAssembly.topology, (sint32)rasterizer.rasterizerDiscardEnable);
+		cemuLog_log(LogType::Force, "Failed to create graphics pipeline. Error {} (stages={} geometry={} topology={} discard={}, vertex shader {:016x}_{:016x}, pixel shader {:016x}_{:016x})",
+			(sint32)result, pipelineInfo.stageCount, m_vkGeometryShader != nullptr, (sint32)inputAssembly.topology, (sint32)rasterizer.rasterizerDiscardEnable,
+			m_vkVertexShader ? m_vkVertexShader->GetBaseHash() : 0, m_vkVertexShader ? m_vkVertexShader->GetAuxHash() : 0,
+			m_vkPixelShader ? m_vkPixelShader->GetBaseHash() : 0, m_vkPixelShader ? m_vkPixelShader->GetAuxHash() : 0);
 		cemu_assert_debug(false);
 		return true; // true indicates that caller should no longer attempt to compile this pipeline again
 	}
