@@ -1480,6 +1480,17 @@ void AArch64GenContext_t::fpr_r_r(IMLInstruction* imlInstruction)
 	{
 		fcvtzs(regR, regA);
 	}
+	else if (imlInstruction->operation == IMLOperation::OP_FPR_RECIP)
+	{
+		fmov(TEMP_FPR.DReg, 1.0);
+		fdiv(regR, TEMP_FPR.DReg, regA);
+	}
+	else if (imlInstruction->operation == IMLOperation::OP_FPR_RSQRT)
+	{
+		fsqrt(TEMP_FPR.DReg, regA);
+		fmov(regR, 1.0);
+		fdiv(regR, regR, TEMP_FPR.DReg);
+	}
 	else
 	{
 		cemu_assert_suspicious();

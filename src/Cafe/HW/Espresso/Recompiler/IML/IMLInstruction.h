@@ -140,6 +140,8 @@ enum class IMLOperation : uint8
 	OP_FPR_NEGATIVE_ABS, // -abs(fpr)
 	OP_FPR_ROUND_TO_SINGLE_PRECISION_BOTTOM, // round 64bit double to 64bit double with 32bit float precision (in bottom half of xmm register)
 	OP_FPR_FCTIWZ,
+	OP_FPR_RECIP, // 1.0 / regA (inline fres / ps_res)
+	OP_FPR_RSQRT, // 1.0 / sqrt(regA) (inline frsqrte / ps_rsqrte)
 	OP_FPR_SELECT, // selectively copy bottom value from operand B or C based on value in operand A
 	// Conversion (FPR_R_R)
 	OP_FPR_INT_TO_FLOAT, // convert integer value in gpr to floating point value in fpr

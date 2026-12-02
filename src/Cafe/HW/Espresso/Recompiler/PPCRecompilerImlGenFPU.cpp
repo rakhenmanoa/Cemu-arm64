@@ -636,6 +636,12 @@ bool PPCRecompilerImlGen_FNABS(ppcImlGenContext_t* ppcImlGenContext, uint32 opco
 	return true;
 }
 
+static bool PPCRecompiler_InlineRecipEnabled()
+{
+	static const bool s_enabled = PerfLog::Tunable("jit_inline_recip", 1) != 0;
+	return s_enabled;
+}
+
 bool PPCRecompilerImlGen_FRES(ppcImlGenContext_t* ppcImlGenContext, uint32 opcode)
 {
 	sint32 frD, frA, frB;
@@ -643,7 +649,10 @@ bool PPCRecompilerImlGen_FRES(ppcImlGenContext_t* ppcImlGenContext, uint32 opcod
 	PPC_ASSERT(frA==0);
 	DefinePS0(fprB, frB);
 	DefinePS0(fprD, frD);
-	ppcImlGenContext->emitInst().make_call_imm((uintptr_t)fres_espresso, fprB, IMLREG_INVALID, IMLREG_INVALID, fprD);
+	if (PPCRecompiler_InlineRecipEnabled())
+		ppcImlGenContext->emitInst().make_fpr_r_r(IMLOperation::OP_FPR_RECIP, fprD, fprB);
+	else
+		ppcImlGenContext->emitInst().make_call_imm((uintptr_t)fres_espresso, fprB, IMLREG_INVALID, IMLREG_INVALID, fprD);
 	// adjust accuracy
 	PPRecompilerImmGen_roundToSinglePrecision(ppcImlGenContext, fprD);
 	PSE_CopyResultToPs1();
@@ -701,7 +710,10 @@ bool PPCRecompilerImlGen_FRSQRTE(ppcImlGenContext_t* ppcImlGenContext, uint32 op
 	PPC_OPC_TEMPL_A(opcode, frD, frA, frB, frC);
 	DefinePS0(fprB, frB);
 	DefinePS0(fprD, frD);
-	ppcImlGenContext->emitInst().make_call_imm((uintptr_t)frsqrte_espresso, fprB, IMLREG_INVALID, IMLREG_INVALID, fprD);
+	if (PPCRecompiler_InlineRecipEnabled())
+		ppcImlGenContext->emitInst().make_fpr_r_r(IMLOperation::OP_FPR_RSQRT, fprD, fprB);
+	else
+		ppcImlGenContext->emitInst().make_call_imm((uintptr_t)frsqrte_espresso, fprB, IMLREG_INVALID, IMLREG_INVALID, fprD);
 	// adjust accuracy
 	PPRecompilerImmGen_roundToSinglePrecision(ppcImlGenContext, fprD);
 	return true;
@@ -1594,8 +1606,16 @@ bool PPCRecompilerImlGen_PS_RES(ppcImlGenContext_t* ppcImlGenContext, uint32 opc
 	DefinePS0(fprDps0, frD);
 	DefinePS1(fprDps1, frD);
 
-	ppcImlGenContext->emitInst().make_call_imm((uintptr_t)fres_espresso, fprBps0, IMLREG_INVALID, IMLREG_INVALID, fprDps0);
-	ppcImlGenContext->emitInst().make_call_imm((uintptr_t)fres_espresso, fprBps1, IMLREG_INVALID, IMLREG_INVALID, fprDps1);
+	if (PPCRecompiler_InlineRecipEnabled())
+	{
+		ppcImlGenContext->emitInst().make_fpr_r_r(IMLOperation::OP_FPR_RECIP, fprDps0, fprBps0);
+		ppcImlGenContext->emitInst().make_fpr_r_r(IMLOperation::OP_FPR_RECIP, fprDps1, fprBps1);
+	}
+	else
+	{
+		ppcImlGenContext->emitInst().make_call_imm((uintptr_t)fres_espresso, fprBps0, IMLREG_INVALID, IMLREG_INVALID, fprDps0);
+		ppcImlGenContext->emitInst().make_call_imm((uintptr_t)fres_espresso, fprBps1, IMLREG_INVALID, IMLREG_INVALID, fprDps1);
+	}
 	// adjust accuracy
 	PPRecompilerImmGen_roundToSinglePrecision(ppcImlGenContext, fprDps0);
 	PPRecompilerImmGen_roundToSinglePrecision(ppcImlGenContext, fprDps1);
@@ -1613,8 +1633,16 @@ bool PPCRecompilerImlGen_PS_RSQRTE(ppcImlGenContext_t* ppcImlGenContext, uint32 
 	DefinePS0(fprDps0, frD);
 	DefinePS1(fprDps1, frD);
 
-	ppcImlGenContext->emitInst().make_call_imm((uintptr_t)frsqrte_espresso, fprBps0, IMLREG_INVALID, IMLREG_INVALID, fprDps0);
-	ppcImlGenContext->emitInst().make_call_imm((uintptr_t)frsqrte_espresso, fprBps1, IMLREG_INVALID, IMLREG_INVALID, fprDps1);
+	if (PPCRecompiler_InlineRecipEnabled())
+	{
+		ppcImlGenContext->emitInst().make_fpr_r_r(IMLOperation::OP_FPR_RSQRT, fprDps0, fprBps0);
+		ppcImlGenContext->emitInst().make_fpr_r_r(IMLOperation::OP_FPR_RSQRT, fprDps1, fprBps1);
+	}
+	else
+	{
+		ppcImlGenContext->emitInst().make_call_imm((uintptr_t)frsqrte_espresso, fprBps0, IMLREG_INVALID, IMLREG_INVALID, fprDps0);
+		ppcImlGenContext->emitInst().make_call_imm((uintptr_t)frsqrte_espresso, fprBps1, IMLREG_INVALID, IMLREG_INVALID, fprDps1);
+	}
 	// adjust accuracy
 	PPRecompilerImmGen_roundToSinglePrecision(ppcImlGenContext, fprDps0);
 	PPRecompilerImmGen_roundToSinglePrecision(ppcImlGenContext, fprDps1);
