@@ -2,6 +2,11 @@
 #include "util/ChunkedHeap/ChunkedHeap.h"
 #include "util/helpers/fspinlock.h"
 #include "config/ActiveSettings.h"
+#if defined(__aarch64__) && defined(__linux__)
+#include <arm_acle.h>
+#include <sys/auxv.h>
+#include <asm/hwcap.h>
+#endif
 
 #define CACHE_PAGE_SIZE		0x400
 #define CACHE_PAGE_SIZE_M1	(CACHE_PAGE_SIZE-1)
@@ -1262,11 +1267,11 @@ private:
 		uint32 numPages = lastPagePlusOne - firstPage;
 		if (s_pageUploadBuffer.size() < (numPages * CACHE_PAGE_SIZE))
 			s_pageUploadBuffer.resize(numPages * CACHE_PAGE_SIZE);
-		// todo - improve performance by merging memcpy + hashPage() ?
-		memcpy(s_pageUploadBuffer.data(), memory_getPointerFromPhysicalOffset(uploadRangeBegin), numPages * CACHE_PAGE_SIZE);
+		const uint8* srcBase = memory_getPointerFromPhysicalOffset(uploadRangeBegin);
+		uint8* dstBase = s_pageUploadBuffer.data();
 		for (uint32 i = 0; i < numPages; i++)
 		{
-			m_pageInfo[firstPage + i].hash = hashPage(s_pageUploadBuffer.data() + i * CACHE_PAGE_SIZE);
+			m_pageInfo[firstPage + i].hash = copyAndHashPage(dstBase + i * CACHE_PAGE_SIZE, srcBase + i * CACHE_PAGE_SIZE);
 		}
 		g_renderer->bufferCache_upload(s_pageUploadBuffer.data(), uploadRangeEnd - uploadRangeBegin, getBufferOffset(uploadRangeBegin));
 	}
@@ -1276,14 +1281,12 @@ private:
 	// also updates the page hash to match the uploaded data (strict match)
 	sint32 uploadPageWithStreamoutFiltered(uint32 pageIndex)
 	{
-		uint8 pageCopy[CACHE_PAGE_SIZE];
-		memcpy(pageCopy, memory_getPointerFromPhysicalOffset(m_rangeBegin + pageIndex * CACHE_PAGE_SIZE), CACHE_PAGE_SIZE);
-
+		alignas(16) uint8 pageCopy[CACHE_PAGE_SIZE];
 		MPTR pageBase = m_rangeBegin + pageIndex * CACHE_PAGE_SIZE;
 
 		sint32 blockBegin = -1;
 		uint64* pagePtrU64 = (uint64*)pageCopy;
-		m_pageInfo[pageIndex].hash = hashPage(pageCopy);
+		m_pageInfo[pageIndex].hash = copyAndHashPage(pageCopy, memory_getPointerFromPhysicalOffset(pageBase));
 		bool hasStreamoutBlocks = false;
 		for (sint32 i = 0; i < CACHE_PAGE_SIZE / 16; i++)
 		{
@@ -1326,7 +1329,65 @@ private:
 		m_rangeEnd = newRangeEnd;
 	}
 
-	static uint64 hashPage(uint8* mem)
+#if defined(__aarch64__) && defined(__linux__)
+	static bool useArm64Crc32()
+	{
+		static const bool s_enabled = ((getauxval(AT_HWCAP) & HWCAP_CRC32) != 0);
+		return s_enabled;
+	}
+
+	__attribute__((target("crc")))
+	static uint64 hashPageCrc32(const uint8* mem)
+	{
+		cemu_assert_debug((CACHE_PAGE_SIZE % 32) == 0);
+		const uint64* ptr = (const uint64*)mem;
+		const uint64* end = ptr + (CACHE_PAGE_SIZE / sizeof(uint64));
+		uint32 c0 = 0, c1 = 0, c2 = 0, c3 = 0;
+		while (ptr < end)
+		{
+			c0 = __crc32cd(c0, ptr[0]);
+			c1 = __crc32cd(c1, ptr[1]);
+			c2 = __crc32cd(c2, ptr[2]);
+			c3 = __crc32cd(c3, ptr[3]);
+			ptr += 4;
+		}
+		uint64 lo = (uint64)c0 | ((uint64)c1 << 32);
+		uint64 hi = (uint64)c2 | ((uint64)c3 << 32);
+		return lo ^ std::rotl(hi, 17);
+	}
+
+	__attribute__((target("crc")))
+	static uint64 copyAndHashPageCrc32(uint8* __restrict dst, const uint8* __restrict src)
+	{
+		cemu_assert_debug((CACHE_PAGE_SIZE % 32) == 0);
+		uint64* d = (uint64*)dst;
+		const uint64* s = (const uint64*)src;
+		const uint64* end = s + (CACHE_PAGE_SIZE / sizeof(uint64));
+		uint32 c0 = 0, c1 = 0, c2 = 0, c3 = 0;
+		while (s < end)
+		{
+			uint64 v0 = s[0];
+			uint64 v1 = s[1];
+			uint64 v2 = s[2];
+			uint64 v3 = s[3];
+			d[0] = v0;
+			d[1] = v1;
+			d[2] = v2;
+			d[3] = v3;
+			c0 = __crc32cd(c0, v0);
+			c1 = __crc32cd(c1, v1);
+			c2 = __crc32cd(c2, v2);
+			c3 = __crc32cd(c3, v3);
+			s += 4;
+			d += 4;
+		}
+		uint64 lo = (uint64)c0 | ((uint64)c1 << 32);
+		uint64 hi = (uint64)c2 | ((uint64)c3 << 32);
+		return lo ^ std::rotl(hi, 17);
+	}
+#endif
+
+	static uint64 hashPageScalar(const uint8* mem)
 	{
 		static const uint64 k0 = 0x55F23EAD;
 		static const uint64 k1 = 0x185FDC6D;
@@ -1358,6 +1419,67 @@ private:
 		return h0 + h1 + h2 + h3;
 	}
 
+	static uint64 copyAndHashPageScalar(uint8* __restrict dst, const uint8* __restrict src)
+	{
+		static const uint64 k0 = 0x55F23EAD;
+		static const uint64 k1 = 0x185FDC6D;
+		static const uint64 k2 = 0xF7431F49;
+		static const uint64 k3 = 0xA4C7AE9D;
+
+		cemu_assert_debug((CACHE_PAGE_SIZE % 32) == 0);
+		uint64* d = (uint64*)dst;
+		const uint64* s = (const uint64*)src;
+		const uint64* end = s + (CACHE_PAGE_SIZE / sizeof(uint64));
+
+		uint64 h0 = 0;
+		uint64 h1 = 0;
+		uint64 h2 = 0;
+		uint64 h3 = 0;
+		while (s < end)
+		{
+			uint64 v0 = s[0];
+			uint64 v1 = s[1];
+			uint64 v2 = s[2];
+			uint64 v3 = s[3];
+			d[0] = v0;
+			d[1] = v1;
+			d[2] = v2;
+			d[3] = v3;
+
+			h0 = std::rotr(h0, 7);
+			h1 = std::rotr(h1, 7);
+			h2 = std::rotr(h2, 7);
+			h3 = std::rotr(h3, 7);
+
+			h0 += v0 * k0;
+			h1 += v1 * k1;
+			h2 += v2 * k2;
+			h3 += v3 * k3;
+			s += 4;
+			d += 4;
+		}
+
+		return h0 + h1 + h2 + h3;
+	}
+
+	static uint64 hashPage(const uint8* mem)
+	{
+#if defined(__aarch64__) && defined(__linux__)
+		if (useArm64Crc32())
+			return hashPageCrc32(mem);
+#endif
+		return hashPageScalar(mem);
+	}
+
+	static uint64 copyAndHashPage(uint8* dst, const uint8* src)
+	{
+#if defined(__aarch64__) && defined(__linux__)
+		if (useArm64Crc32())
+			return copyAndHashPageCrc32(dst, src);
+#endif
+		return copyAndHashPageScalar(dst, src);
+	}
+
 	// flag page as having streamout data, also write streamout signatures to page memory
 	// also incrementally updates the page hash to include the written signatures, this prevents signature writes from triggering a data upload
 	void pageWriteStreamoutSignatures(uint32 pageIndex, MPTR rangeBegin, MPTR rangeEnd)
@@ -1387,7 +1509,7 @@ private:
 				pageMem += 2;
 			}
 
-			pageInfo->hash = c_fullStreamoutPageHash;
+			pageInfo->hash = getFullStreamoutPageHash();
 			return;
 		}
 
@@ -1405,7 +1527,7 @@ private:
 
 	static uint64 genStreamoutPageHash()
 	{
-		uint8 pageMem[CACHE_PAGE_SIZE];
+		alignas(16) uint8 pageMem[CACHE_PAGE_SIZE];
 		uint64* pageMemU64 = (uint64*)pageMem;
 		for (uint32 i = 0; i < sizeof(pageMem) / sizeof(uint64) / 2; i++)
 		{
@@ -1417,7 +1539,11 @@ private:
 		return hashPage(pageMem);
 	}
 
-	static inline uint64 c_fullStreamoutPageHash = genStreamoutPageHash();
+	static uint64 getFullStreamoutPageHash()
+	{
+		static const uint64 s_hash = genStreamoutPageHash();
+		return s_hash;
+	}
 	static std::vector<uint32> g_deallocateQueue;
 
 public:
