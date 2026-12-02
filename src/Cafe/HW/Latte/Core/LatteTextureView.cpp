@@ -98,16 +98,16 @@ struct LatteTexViewBucket
 	std::vector<LatteTexViewLookupDesc> list;
 };
 
-#define TEXTURE_VIEW_BUCKETS	(1061)
+#define TEXTURE_VIEW_BUCKETS	(2048)
 
 inline uint32 _getViewBucketKey(MPTR physAddress, uint32 width, uint32 height, uint32 pitch)
 {
-	return (physAddress + width * 7 + height * 11 + pitch * 13) % TEXTURE_VIEW_BUCKETS;
+	return ((physAddress >> 8) * 2654435761u + width * 7 + height * 11 + pitch * 13) & (TEXTURE_VIEW_BUCKETS - 1);
 }
 
 inline uint32 _getViewBucketKeyNoRes(MPTR physAddress, uint32 pitch)
 {
-	return (physAddress + pitch * 13) % TEXTURE_VIEW_BUCKETS;
+	return ((physAddress >> 8) * 2654435761u + pitch * 13) & (TEXTURE_VIEW_BUCKETS - 1);
 }
 
 LatteTexViewBucket texViewBucket[TEXTURE_VIEW_BUCKETS] = { };
@@ -148,7 +148,6 @@ LatteTextureView* LatteTextureViewLookupCache::lookup(MPTR physAddr, sint32 widt
 {
 	// todo - add tileMode param to this and the other lookup functions?
 	uint32 key = _getViewBucketKey(physAddr, width, height, pitch);
-	key %= TEXTURE_VIEW_BUCKETS;
 	for (auto& it : texViewBucket[key].list)
 	{
 		if (it.format == format && it.dim == dim &&
@@ -167,7 +166,6 @@ LatteTextureView* LatteTextureViewLookupCache::lookupWithColorOrDepthType(MPTR p
 {
 	cemu_assert_debug(firstSlice == 0);
 	uint32 key = _getViewBucketKey(physAddr, width, height, pitch);
-	key %= TEXTURE_VIEW_BUCKETS;
 	for (auto& it : texViewBucket[key].list)
 	{
 		if (it.format == format && it.dim == dim && it.width == width && it.height == height && it.pitch == pitch && it.physAddr == physAddr
@@ -186,7 +184,6 @@ LatteTextureView* LatteTextureViewLookupCache::lookupWithColorOrDepthType(MPTR p
 LatteTextureView* LatteTextureViewLookupCache::lookupSlice(MPTR physAddr, sint32 width, sint32 height, sint32 pitch, sint32 firstMip, sint32 firstSlice, Latte::E_GX2SURFFMT format)
 {
 	uint32 key = _getViewBucketKey(physAddr, width, height, pitch);
-	key %= TEXTURE_VIEW_BUCKETS;
 	for (auto& it : texViewBucket[key].list)
 	{
 		if (it.width == width && it.height == height && it.pitch == pitch && it.physAddr == physAddr && it.format == format)
@@ -202,7 +199,6 @@ LatteTextureView* LatteTextureViewLookupCache::lookupSlice(MPTR physAddr, sint32
 LatteTextureView* LatteTextureViewLookupCache::lookupSliceMinSize(MPTR physAddr, sint32 minWidth, sint32 minHeight, sint32 pitch, sint32 firstMip, sint32 firstSlice, Latte::E_GX2SURFFMT format)
 {
 	uint32 key = _getViewBucketKeyNoRes(physAddr, pitch);
-	key %= TEXTURE_VIEW_BUCKETS;
 	for (auto& it : texViewBucket_nores[key].list)
 	{
 		if (it.width >= minWidth && it.height >= minHeight && it.pitch == pitch && it.physAddr == physAddr && it.format == format)
@@ -219,7 +215,6 @@ LatteTextureView* LatteTextureViewLookupCache::lookupSliceEx(MPTR physAddr, sint
 {
 	cemu_assert_debug(firstMip == 0);
 	uint32 key = _getViewBucketKey(physAddr, width, height, pitch);
-	key %= TEXTURE_VIEW_BUCKETS;
 	for (auto& it : texViewBucket[key].list)
 	{
 		if (it.width == width && it.height == height && it.pitch == pitch && it.physAddr == physAddr && it.format == format && it.isDepth == isDepth)
