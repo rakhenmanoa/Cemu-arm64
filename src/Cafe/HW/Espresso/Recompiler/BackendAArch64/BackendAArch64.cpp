@@ -753,6 +753,18 @@ bool AArch64GenContext_t::r_r_s32(IMLInstruction* imlInstruction)
 	{
 		asr(regR, regA, (uint32)immS32 & 0x1f);
 	}
+	else if (imlInstruction->operation == IMLOperation::OP_LEFT_ROTATE)
+	{
+		ror(regR, regA, 32 - ((uint32)immS32 & 0x1f));
+	}
+	else if (imlInstruction->operation == IMLOperation::OP_UBFX)
+	{
+		ubfx(regR, regA, (uint32)immS32 & 0x1f, ((uint32)immS32 >> 8) & 0x3f);
+	}
+	else if (imlInstruction->operation == IMLOperation::OP_UBFIZ)
+	{
+		ubfiz(regR, regA, (uint32)immS32 & 0x1f, ((uint32)immS32 >> 8) & 0x3f);
+	}
 	else
 	{
 		cemuLog_log(LogType::Recompiler, "PPCRecompilerAArch64Gen_imlInstruction_r_r_s32(): Unsupported operation {:x}", static_cast<uint32>(imlInstruction->operation));

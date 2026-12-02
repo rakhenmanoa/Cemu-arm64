@@ -123,6 +123,8 @@ enum class IMLOperation : uint8
 	OP_LEFT_SHIFT,		// shift left operator
 	OP_RIGHT_SHIFT_U,	// right shift operator (unsigned)
 	OP_RIGHT_SHIFT_S,	// right shift operator (signed)
+	OP_UBFX,			// unsigned bitfield extract (immS32 = lsb | (width << 8))
+	OP_UBFIZ,			// unsigned bitfield insert in zero (immS32 = lsb | (width << 8))
 	// ppc
 	OP_SLW,				// SLW (shift based on register by up to 63 bits)
 	OP_SRW,				// SRW (shift based on register by up to 63 bits)

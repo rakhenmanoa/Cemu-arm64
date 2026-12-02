@@ -1,3 +1,4 @@
+#include "Cafe/HW/Latte/Core/LattePerfLog.h"
 #include "Cafe/HW/Espresso/Interpreter/PPCInterpreterInternal.h"
 #include "Cafe/HW/Espresso/Interpreter/PPCInterpreterHelper.h"
 #include "Cafe/HW/Espresso/EspressoISA.h"
@@ -1041,6 +1042,7 @@ bool PPCRecompilerImlGen_RLWINM(ppcImlGenContext_t* ppcImlGenContext, uint32 opc
 
 	IMLReg regS = _GetRegGPR(ppcImlGenContext, rS);
 	IMLReg regA = _GetRegGPR(ppcImlGenContext, rA);
+	static const bool s_jitBitfield = PerfLog::Tunable("jit_bitfield", 1) != 0;
 	if( ME == (31-SH) && MB == 0 )
 	{
 		// SLWI
@@ -1050,6 +1052,36 @@ bool PPCRecompilerImlGen_RLWINM(ppcImlGenContext_t* ppcImlGenContext, uint32 opc
 	{
 		// SRWI
 		ppcImlGenContext->emitInst().make_r_r_s32(IMLOperation::OP_RIGHT_SHIFT_U, regA, regS, MB);
+	}
+	else if (s_jitBitfield && SH != 0 && ME == 31 && MB > 0 && (SH + MB) >= 32)
+	{
+		// UBFX: (rS >> (32 - SH)) & ((1 << (32 - MB)) - 1)
+		const sint32 lsb = 32 - SH;
+		const sint32 width = 32 - MB;
+		ppcImlGenContext->emitInst().make_r_r_s32(IMLOperation::OP_UBFX, regA, regS, lsb | (width << 8));
+	}
+	else if (s_jitBitfield && SH != 0 && ME == (31 - SH) && MB > 0 && MB <= ME)
+	{
+		// UBFIZ: (rS & ((1 << (32 - SH - MB)) - 1)) << SH
+		const sint32 lsb = SH;
+		const sint32 width = 32 - SH - MB;
+		ppcImlGenContext->emitInst().make_r_r_s32(IMLOperation::OP_UBFIZ, regA, regS, lsb | (width << 8));
+	}
+	else if (s_jitBitfield)
+	{
+		if (SH == 0)
+		{
+			if (mask != 0xFFFFFFFF)
+				ppcImlGenContext->emitInst().make_r_r_s32(IMLOperation::OP_AND, regA, regS, (sint32)mask);
+			else if (rA != rS)
+				ppcImlGenContext->emitInst().make_r_r(IMLOperation::OP_ASSIGN, regA, regS);
+		}
+		else
+		{
+			ppcImlGenContext->emitInst().make_r_r_s32(IMLOperation::OP_LEFT_ROTATE, regA, regS, SH);
+			if (mask != 0xFFFFFFFF)
+				ppcImlGenContext->emitInst().make_r_r_s32(IMLOperation::OP_AND, regA, regA, (sint32)mask);
+		}
 	}
 	else
 	{
@@ -1074,13 +1106,37 @@ bool PPCRecompilerImlGen_RLWIMI(ppcImlGenContext_t* ppcImlGenContext, uint32 opc
 	IMLReg regR = _GetRegGPR(ppcImlGenContext, rA);
 	IMLReg regTmp = _GetRegTemporary(ppcImlGenContext, 0);
 	uint32 mask = ppc_mask(MB, ME);
-	ppcImlGenContext->emitInst().make_r_r(IMLOperation::OP_ASSIGN, regTmp, regS);
-	if (SH)
-		ppcImlGenContext->emitInst().make_r_s32(IMLOperation::OP_LEFT_ROTATE, regTmp, SH);
-	if (mask != 0)
-		ppcImlGenContext->emitInst().make_r_r_s32(IMLOperation::OP_AND, regR, regR, (sint32)~mask);
-	if (mask != 0xFFFFFFFF)
-		ppcImlGenContext->emitInst().make_r_r_s32(IMLOperation::OP_AND, regTmp, regTmp, (sint32)mask);
+	static const bool s_jitBitfield = PerfLog::Tunable("jit_bitfield", 1) != 0;
+	if (s_jitBitfield)
+	{
+		// Read regS into regTmp BEFORE modifying regR (handles rS == rA)
+		if (SH != 0)
+		{
+			ppcImlGenContext->emitInst().make_r_r_s32(IMLOperation::OP_LEFT_ROTATE, regTmp, regS, SH);
+			if (mask != 0xFFFFFFFF)
+				ppcImlGenContext->emitInst().make_r_r_s32(IMLOperation::OP_AND, regTmp, regTmp, (sint32)mask);
+		}
+		else if (mask != 0xFFFFFFFF)
+		{
+			ppcImlGenContext->emitInst().make_r_r_s32(IMLOperation::OP_AND, regTmp, regS, (sint32)mask);
+		}
+		else
+		{
+			ppcImlGenContext->emitInst().make_r_r(IMLOperation::OP_ASSIGN, regTmp, regS);
+		}
+		if (mask != 0)
+			ppcImlGenContext->emitInst().make_r_r_s32(IMLOperation::OP_AND, regR, regR, (sint32)~mask);
+	}
+	else
+	{
+		ppcImlGenContext->emitInst().make_r_r(IMLOperation::OP_ASSIGN, regTmp, regS);
+		if (SH)
+			ppcImlGenContext->emitInst().make_r_s32(IMLOperation::OP_LEFT_ROTATE, regTmp, SH);
+		if (mask != 0)
+			ppcImlGenContext->emitInst().make_r_r_s32(IMLOperation::OP_AND, regR, regR, (sint32)~mask);
+		if (mask != 0xFFFFFFFF)
+			ppcImlGenContext->emitInst().make_r_r_s32(IMLOperation::OP_AND, regTmp, regTmp, (sint32)mask);
+	}
 	ppcImlGenContext->emitInst().make_r_r_r(IMLOperation::OP_OR, regR, regR, regTmp);
 	if (opcode & PPC_OPC_RC)
 		PPCImlGen_UpdateCR0(ppcImlGenContext, regR);
