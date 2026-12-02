@@ -1210,6 +1210,17 @@ void VulkanRenderer::draw_prepareDescriptorSets(PipelineInfo* pipeline_info, VkD
 void VulkanRenderer::draw_updateVkBlendConstants()
 {
 	uint32* blendColorConstant = LatteGPUState.contextRegister + Latte::REGADDR::CB_BLEND_RED;
+	if (m_state.blendConstantsValid &&
+		m_state.prevBlendConstants[0] == blendColorConstant[0] &&
+		m_state.prevBlendConstants[1] == blendColorConstant[1] &&
+		m_state.prevBlendConstants[2] == blendColorConstant[2] &&
+		m_state.prevBlendConstants[3] == blendColorConstant[3])
+		return;
+	m_state.blendConstantsValid = true;
+	m_state.prevBlendConstants[0] = blendColorConstant[0];
+	m_state.prevBlendConstants[1] = blendColorConstant[1];
+	m_state.prevBlendConstants[2] = blendColorConstant[2];
+	m_state.prevBlendConstants[3] = blendColorConstant[3];
 	vkCmdSetBlendConstants(m_state.currentCommandBuffer, (const float*)blendColorConstant);
 }
 

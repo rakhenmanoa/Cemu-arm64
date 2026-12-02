@@ -408,11 +408,16 @@ private:
 		uint32 prevPolygonFrontScaleU32{ 0xFFFFFFFF };
 		uint32 prevPolygonFrontClampU32{ 0xFFFFFFFF };
 
+		// blend constants
+		bool blendConstantsValid{ false };
+		uint32 prevBlendConstants[4]{};
+
 		void resetCommandBufferState()
 		{
 			prevPolygonFrontOffsetU32 = 0xFFFFFFFF;
 			prevPolygonFrontScaleU32 = 0xFFFFFFFF;
 			prevPolygonFrontClampU32 = 0xFFFFFFFF;
+			blendConstantsValid = false;
 			currentPipeline = VK_NULL_HANDLE;
 			for (auto& itr : currentVertexBinding)
 			{
