@@ -262,7 +262,11 @@ void IMLInstruction::CheckRegisterUsage(IMLUsedRegisters* registersUsed) const
 			operation == IMLOperation::OP_FPR_EXPAND_F32_TO_F64 ||
 			operation == IMLOperation::OP_FPR_FCTIWZ ||
 			operation == IMLOperation::OP_FPR_RECIP ||
-			operation == IMLOperation::OP_FPR_RSQRT
+			operation == IMLOperation::OP_FPR_RSQRT ||
+			operation == IMLOperation::OP_FPR_NEGATE ||
+			operation == IMLOperation::OP_FPR_ABS ||
+			operation == IMLOperation::OP_FPR_NEGATIVE_ABS ||
+			operation == IMLOperation::OP_FPR_ROUND_TO_SINGLE_PRECISION_BOTTOM
 			)
 		{
 			registersUsed->readGPR1 = op_fpr_r_r.regA;

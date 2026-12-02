@@ -755,10 +755,23 @@ static void IMLUpdateSinglePrecisionRegisters(const IMLInstruction& inst, IMLSin
 			break;
 		}
 	}
-	else if (inst.type == IMLType::FPR_R_R && inst.operation == IMLOperation::OP_FPR_ASSIGN)
+	else if (inst.type == IMLType::FPR_R_R)
 	{
 		result = inst.op_fpr_r_r.regR;
-		knownSingle = IMLIsSinglePrecisionRegister(singlePrecisionRegisters, inst.op_fpr_r_r.regA);
+		switch (inst.operation)
+		{
+		case IMLOperation::OP_FPR_ROUND_TO_SINGLE_PRECISION_BOTTOM:
+			knownSingle = true;
+			break;
+		case IMLOperation::OP_FPR_ASSIGN:
+		case IMLOperation::OP_FPR_NEGATE:
+		case IMLOperation::OP_FPR_ABS:
+		case IMLOperation::OP_FPR_NEGATIVE_ABS:
+			knownSingle = IMLIsSinglePrecisionRegister(singlePrecisionRegisters, inst.op_fpr_r_r.regA);
+			break;
+		default:
+			break;
+		}
 	}
 	else if (inst.type == IMLType::FPR_R_R_R_R && inst.operation == IMLOperation::OP_FPR_SELECT)
 	{
@@ -789,8 +802,9 @@ void IMLOptimizer_OptimizeSinglePrecisionStores(ppcImlGenContext_t& ppcImlGenCon
 		{
 			if (inst.type == IMLType::FPR_STORE || inst.type == IMLType::FPR_STORE_INDEXED)
 				hasStore |= inst.op_storeLoad.mode == PPCREC_FPR_ST_MODE_SINGLE && !inst.op_storeLoad.flags2.notExpanded;
-			hasProducer |= inst.type == IMLType::FPR_R &&
-				(inst.operation == IMLOperation::OP_FPR_ROUND_TO_SINGLE_PRECISION_BOTTOM || inst.operation == IMLOperation::OP_FPR_LOAD_ONE);
+			hasProducer |= (inst.type == IMLType::FPR_R &&
+				(inst.operation == IMLOperation::OP_FPR_ROUND_TO_SINGLE_PRECISION_BOTTOM || inst.operation == IMLOperation::OP_FPR_LOAD_ONE)) ||
+				(inst.type == IMLType::FPR_R_R && inst.operation == IMLOperation::OP_FPR_ROUND_TO_SINGLE_PRECISION_BOTTOM);
 		}
 	}
 	if (!hasStore || !hasProducer)

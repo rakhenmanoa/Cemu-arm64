@@ -1515,6 +1515,25 @@ void AArch64GenContext_t::fpr_r_r(IMLInstruction* imlInstruction)
 		fmov(regR, 1.0);
 		fdiv(regR, regR, TEMP_FPR.DReg);
 	}
+	else if (imlInstruction->operation == IMLOperation::OP_FPR_NEGATE)
+	{
+		fneg(regR, regA);
+	}
+	else if (imlInstruction->operation == IMLOperation::OP_FPR_ABS)
+	{
+		fabs(regR, regA);
+	}
+	else if (imlInstruction->operation == IMLOperation::OP_FPR_NEGATIVE_ABS)
+	{
+		fabs(regR, regA);
+		fneg(regR, regR);
+	}
+	else if (imlInstruction->operation == IMLOperation::OP_FPR_ROUND_TO_SINGLE_PRECISION_BOTTOM)
+	{
+		SReg regRS = fpReg<SReg>(imlRegR);
+		fcvt(regRS, regA);
+		fcvt(regR, regRS);
+	}
 	else
 	{
 		cemu_assert_suspicious();
@@ -1530,6 +1549,10 @@ void AArch64GenContext_t::fpr_r_r_r(IMLInstruction* imlInstruction)
 	if (imlInstruction->operation == IMLOperation::OP_FPR_MULTIPLY)
 	{
 		fmul(regR, regA, regB);
+	}
+	else if (imlInstruction->operation == IMLOperation::OP_FPR_DIVIDE)
+	{
+		fdiv(regR, regA, regB);
 	}
 	else if (imlInstruction->operation == IMLOperation::OP_FPR_ADD)
 	{
