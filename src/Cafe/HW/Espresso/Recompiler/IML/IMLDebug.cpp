@@ -68,6 +68,12 @@ const char* IMLDebug_GetOpcodeName(const IMLInstruction* iml)
 		return "UBFX";
 	else if (op == IMLOperation::OP_UBFIZ)
 		return "UBFIZ";
+	else if (op == IMLOperation::OP_ANDC)
+		return "ANDC";
+	else if (op == IMLOperation::OP_ORC)
+		return "ORC";
+	else if (op == IMLOperation::OP_EQV)
+		return "EQV";
 
 	sprintf(_tempOpcodename, "OP0%02x_T%d", static_cast<uint32>(iml->operation), static_cast<sint32>(iml->type));
 	return _tempOpcodename;

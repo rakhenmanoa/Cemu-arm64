@@ -1644,12 +1644,19 @@ bool PPCRecompilerImlGen_OR_NOR(ppcImlGenContext_t* ppcImlGenContext, uint32 opc
 	IMLReg regA = _GetRegGPR(ppcImlGenContext, rA);
 	IMLReg regS = _GetRegGPR(ppcImlGenContext, rS);
 	IMLReg regB = _GetRegGPR(ppcImlGenContext, rB);
-	if(rS == rB) // check for MR mnemonic
-		ppcImlGenContext->emitInst().make_r_r(IMLOperation::OP_ASSIGN, regA, regS);
+	if(rS == rB) // check for MR / NOT mnemonic
+	{
+		if (complementResult)
+			ppcImlGenContext->emitInst().make_r_r(IMLOperation::OP_NOT, regA, regS);
+		else
+			ppcImlGenContext->emitInst().make_r_r(IMLOperation::OP_ASSIGN, regA, regS);
+	}
 	else
+	{
 		ppcImlGenContext->emitInst().make_r_r_r(IMLOperation::OP_OR, regA, regS, regB);
-	if(complementResult)
-		ppcImlGenContext->emitInst().make_r_r(IMLOperation::OP_NOT, regA, regA);
+		if(complementResult)
+			ppcImlGenContext->emitInst().make_r_r(IMLOperation::OP_NOT, regA, regA);
+	}
 	if (opcode & PPC_OPC_RC)
 		PPCImlGen_UpdateCR0(ppcImlGenContext, regA);
 	return true;
@@ -1662,10 +1669,8 @@ bool PPCRecompilerImlGen_ORC(ppcImlGenContext_t* ppcImlGenContext, uint32 opcode
 	// rA = rS | ~rB;
 	IMLReg regS = _GetRegGPR(ppcImlGenContext, rS);
 	IMLReg regB = _GetRegGPR(ppcImlGenContext, rB);
-	IMLReg regTmp = _GetRegTemporary(ppcImlGenContext, 0);
 	IMLReg regA = _GetRegGPR(ppcImlGenContext, rA);
-	ppcImlGenContext->emitInst().make_r_r(IMLOperation::OP_NOT, regTmp, regB);
-	ppcImlGenContext->emitInst().make_r_r_r(IMLOperation::OP_OR, regA, regS, regTmp);
+	ppcImlGenContext->emitInst().make_r_r_r(IMLOperation::OP_ORC, regA, regS, regB);
 	if (opcode & PPC_OPC_RC)
 		PPCImlGen_UpdateCR0(ppcImlGenContext, regA);
 	return true;
@@ -1679,11 +1684,18 @@ bool PPCRecompilerImlGen_AND_NAND(ppcImlGenContext_t* ppcImlGenContext, uint32 o
 	IMLReg regS = _GetRegGPR(ppcImlGenContext, rS);
 	IMLReg regB = _GetRegGPR(ppcImlGenContext, rB);
 	if (regS == regB)
-		ppcImlGenContext->emitInst().make_r_r(IMLOperation::OP_ASSIGN, regA, regS);
+	{
+		if (complementResult)
+			ppcImlGenContext->emitInst().make_r_r(IMLOperation::OP_NOT, regA, regS);
+		else
+			ppcImlGenContext->emitInst().make_r_r(IMLOperation::OP_ASSIGN, regA, regS);
+	}
 	else
+	{
 		ppcImlGenContext->emitInst().make_r_r_r(IMLOperation::OP_AND, regA, regS, regB);
-	if (complementResult)
-		ppcImlGenContext->emitInst().make_r_r(IMLOperation::OP_NOT, regA, regA);
+		if (complementResult)
+			ppcImlGenContext->emitInst().make_r_r(IMLOperation::OP_NOT, regA, regA);
+	}
 	if (opcode & PPC_OPC_RC)
 		PPCImlGen_UpdateCR0(ppcImlGenContext, regA);
 	return true;
@@ -1696,10 +1708,8 @@ bool PPCRecompilerImlGen_ANDC(ppcImlGenContext_t* ppcImlGenContext, uint32 opcod
 	// rA = rS & ~rB;
 	IMLReg regS = _GetRegGPR(ppcImlGenContext, rS);
 	IMLReg regB = _GetRegGPR(ppcImlGenContext, rB);
-	IMLReg regTmp = _GetRegTemporary(ppcImlGenContext, 0);
 	IMLReg regA = _GetRegGPR(ppcImlGenContext, rA);
-	ppcImlGenContext->emitInst().make_r_r(IMLOperation::OP_NOT, regTmp, regB);
-	ppcImlGenContext->emitInst().make_r_r_r(IMLOperation::OP_AND, regA, regS, regTmp);
+	ppcImlGenContext->emitInst().make_r_r_r(IMLOperation::OP_ANDC, regA, regS, regB);
 	if (opcode & PPC_OPC_RC)
 		PPCImlGen_UpdateCR0(ppcImlGenContext, regA);
 	return true;
@@ -1712,16 +1722,14 @@ bool PPCRecompilerImlGen_XOR(ppcImlGenContext_t* ppcImlGenContext, uint32 opcode
 	IMLReg regA = _GetRegGPR(ppcImlGenContext, rA);
 	if( rS == rB )
 	{
-		ppcImlGenContext->emitInst().make_r_s32(IMLOperation::OP_ASSIGN, regA, 0);
+		ppcImlGenContext->emitInst().make_r_s32(IMLOperation::OP_ASSIGN, regA, complementResult ? -1 : 0);
 	}
 	else
 	{
 		IMLReg regS = _GetRegGPR(ppcImlGenContext, rS);
 		IMLReg regB = _GetRegGPR(ppcImlGenContext, rB);
-		ppcImlGenContext->emitInst().make_r_r_r(IMLOperation::OP_XOR, regA, regS, regB);
+		ppcImlGenContext->emitInst().make_r_r_r(complementResult ? IMLOperation::OP_EQV : IMLOperation::OP_XOR, regA, regS, regB);
 	}
-	if (complementResult)
-		ppcImlGenContext->emitInst().make_r_r(IMLOperation::OP_NOT, regA, regA);
 	if (opcode & PPC_OPC_RC)
 		PPCImlGen_UpdateCR0(ppcImlGenContext, regA);
 	return true;

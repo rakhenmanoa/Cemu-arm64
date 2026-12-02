@@ -119,6 +119,9 @@ enum class IMLOperation : uint8
 	OP_OR,				// '|' operator
 	OP_AND,				// '&' operator
 	OP_XOR,				// '^' operator
+	OP_ANDC,			// 'a & ~b' (AArch64 bic)
+	OP_ORC,				// 'a | ~b' (AArch64 orn)
+	OP_EQV,				// '~(a ^ b)' (AArch64 eon)
 	OP_LEFT_ROTATE,		// left rotate operator
 	OP_LEFT_SHIFT,		// shift left operator
 	OP_RIGHT_SHIFT_U,	// right shift operator (unsigned)

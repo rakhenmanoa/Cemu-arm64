@@ -829,6 +829,18 @@ bool AArch64GenContext_t::r_r_r(IMLInstruction* imlInstruction)
 	{
 		eor(regResult, regOperand1, regOperand2);
 	}
+	else if (imlInstruction->operation == IMLOperation::OP_ANDC)
+	{
+		bic(regResult, regOperand1, regOperand2);
+	}
+	else if (imlInstruction->operation == IMLOperation::OP_ORC)
+	{
+		orn(regResult, regOperand1, regOperand2);
+	}
+	else if (imlInstruction->operation == IMLOperation::OP_EQV)
+	{
+		eon(regResult, regOperand1, regOperand2);
+	}
 	else if (imlInstruction->operation == IMLOperation::OP_MULTIPLY_SIGNED)
 	{
 		mul(regResult, regOperand1, regOperand2);
