@@ -33,6 +33,7 @@ struct VkDescriptorSetInfo
 	LatteConst::ShaderType shaderType{};
 	uint64 stateHash{};
 	class PipelineInfo* pipeline_info{};
+	uint32 lastUsedFrame{};
 
 	// tracking for allocated descriptors
 	uint8 statsNumSamplerTextures{ 0 };
@@ -261,6 +262,9 @@ public:
 	// resource destruction queue
 	void ReleaseDestructibleObject(VKRDestructibleObject* destructibleObject);
 	void ProcessDestructionQueue();
+	void ReleaseUnusedDescriptorSets(uint32 minUnusedFrames);
+	VkDescriptorPool AllocateDrawDescriptorSet(VkDescriptorSetLayout layout, VkDescriptorSet& descriptorSet);
+	uint32 m_descriptorSetFrame{};
 
 	FSpinlock m_spinlockDestructionQueue;
 	std::vector<VKRDestructibleObject*> m_destructionQueue;
@@ -273,6 +277,7 @@ public:
 
 	void DrawBackbufferQuad(LatteTextureView* texView, RendererOutputShader* shader, bool useLinearTexFilter, sint32 imageX, sint32 imageY, sint32 imageWidth, sint32 imageHeight, bool padView, bool clearBackground) override;
 	void CreateDescriptorPool();
+	VkDescriptorPool CreateDrawDescriptorPool();
 	VkDescriptorSet backbufferBlit_createDescriptorSet(VkDescriptorSetLayout descriptor_set_layout, LatteTextureViewVk* texViewVk, bool useLinearTexFilter);
 
 	robin_hood::unordered_flat_map<uint64, robin_hood::unordered_flat_map<uint64, PipelineInfo*> > m_pipeline_info_cache; // using robin_hood::unordered_flat_map is twice as fast (1-2% overall CPU time reduction)
@@ -308,6 +313,7 @@ public:
 	void texture_setLatteTexture(LatteTextureView* textureView, uint32 textureUnit) override;
 
 	void texture_copyImageSubData(LatteTexture* src, sint32 srcMip, sint32 effectiveSrcX, sint32 effectiveSrcY, sint32 srcSlice, LatteTexture* dst, sint32 dstMip, sint32 effectiveDstX, sint32 effectiveDstY, sint32 dstSlice, sint32 effectiveCopyWidth, sint32 effectiveCopyHeight, sint32 srcDepth) override;
+	bool texture_canAliasWithFormat(const LatteTexture* texture, Latte::E_GX2SURFFMT format) const override;
 	LatteTextureReadbackInfo* texture_createReadback(LatteTextureView* textureView) override;
 
 	// surface copy
@@ -434,6 +440,8 @@ private:
 	VkRenderPass m_imguiRenderPass = VK_NULL_HANDLE;
 
 	VkDescriptorPool m_descriptorPool;
+	std::vector<VkDescriptorPool> m_drawDescriptorPools;
+	size_t m_drawDescriptorPoolIndex{};
 
   public:
 	struct QueueFamilyIndices
@@ -611,7 +619,6 @@ private:
 	std::unordered_map<uint64, VkPipeline> m_backbufferBlitPipelineCache;
 	std::unordered_map<uint64, VkDescriptorSet> m_backbufferBlitDescriptorSetCache;
 	VkPipelineLayout m_pipelineLayout{nullptr};
-	VkCommandPool m_commandPool{ nullptr };
 
 	// buffer to cache uniform vars
 	VkBuffer m_uniformVarBuffer = VK_NULL_HANDLE;
@@ -669,6 +676,16 @@ private:
 	std::array<size_t, kCommandBufferPoolSize> m_cmdBufferUniformRingbufIndices {}; // read index in the uniform ringbuffer after the command buffer finishes
 	std::array<VkFence, kCommandBufferPoolSize> m_cmdBufferFences;
 	std::array<VkCommandBuffer, kCommandBufferPoolSize> m_commandBuffers;
+	std::array<VkCommandPool, kCommandBufferPoolSize> m_commandPools{}; // one per command buffer, so they can be reset on another thread
+	// finished command buffers are reset on a separate thread, resetting is expensive in some drivers
+	void CommandBufferResetThread();
+	void WaitCommandBufferReset(size_t commandBufferIndex);
+	std::thread m_commandBufferResetThread;
+	std::mutex m_commandBufferResetMutex;
+	std::condition_variable m_commandBufferResetCondition;
+	std::vector<size_t> m_commandBuffersToReset;
+	std::array<bool, kCommandBufferPoolSize> m_commandBufferIsReset{};
+	bool m_commandBufferResetThreadStop{};
 	std::array<VkSemaphore, kCommandBufferPoolSize> m_commandBufferSemaphores;
 
 	VkSemaphore GetLastSubmittedCmdBufferSemaphore()

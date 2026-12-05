@@ -834,6 +834,8 @@ VulkanRenderer::VulkanRenderer() : Renderer(RendererAPI::Vulkan)
 	QueryAvailableFormats();
 	CreateCommandPool();
 	CreateCommandBuffers();
+	m_commandBufferIsReset.fill(true);
+	m_commandBufferResetThread = std::thread(&VulkanRenderer::CommandBufferResetThread, this);
 	CreateDescriptorPool();
 	swapchain_createDescriptorSetLayout();
 
@@ -897,6 +899,13 @@ VulkanRenderer::~VulkanRenderer()
 	SubmitCommandBuffer();
 	WaitDeviceIdle();
 	WaitCommandBufferFinished(GetCurrentCommandBufferId());
+	{
+		std::lock_guard lock(m_commandBufferResetMutex);
+		m_commandBufferResetThreadStop = true;
+	}
+	m_commandBufferResetCondition.notify_all();
+	if (m_commandBufferResetThread.joinable())
+		m_commandBufferResetThread.join();
 	// shut down pipeline save thread
 	m_destructionRequested = true;
 	m_pipeline_cache_semaphore.notify();
@@ -970,8 +979,12 @@ VulkanRenderer::~VulkanRenderer()
 	if (m_pipelineLayout != VK_NULL_HANDLE)
 		vkDestroyPipelineLayout(m_logicalDevice, m_pipelineLayout, nullptr);
 
-	if (m_commandPool != VK_NULL_HANDLE)
-		vkDestroyCommandPool(m_logicalDevice, m_commandPool, nullptr);
+	for (VkCommandPool& commandPool : m_commandPools)
+	{
+		if (commandPool != VK_NULL_HANDLE)
+			vkDestroyCommandPool(m_logicalDevice, commandPool, nullptr);
+		commandPool = VK_NULL_HANDLE;
+	}
 
 	VKRObjectSampler::DestroyCache();
 
@@ -984,6 +997,10 @@ VulkanRenderer::~VulkanRenderer()
 
 	while(!m_destructionQueue.empty())
 		ProcessDestructionQueue();
+
+	for (VkDescriptorPool pool : m_drawDescriptorPools)
+		vkDestroyDescriptorPool(m_logicalDevice, pool, nullptr);
+	m_drawDescriptorPools.clear();
 
 	// destroy memory manager
 	memoryManager.reset();
@@ -1702,11 +1719,14 @@ void VulkanRenderer::CreateCommandPool()
 	VkCommandPoolCreateInfo poolInfo{};
 	poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
 	poolInfo.queueFamilyIndex = m_indices.graphicsFamily;
-	poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+	poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
 
-	VkResult result = vkCreateCommandPool(m_logicalDevice, &poolInfo, nullptr, &m_commandPool);
-	if (result != VK_SUCCESS)
-		throw std::runtime_error(fmt::format("Failed to create command pool: {}", result));
+	for (VkCommandPool& commandPool : m_commandPools)
+	{
+		VkResult result = vkCreateCommandPool(m_logicalDevice, &poolInfo, nullptr, &commandPool);
+		if (result != VK_SUCCESS)
+			throw std::runtime_error(fmt::format("Failed to create command pool: {}", result));
+	}
 }
 
 void VulkanRenderer::CreateCommandBuffers()
@@ -1723,17 +1743,20 @@ void VulkanRenderer::CreateCommandBuffers()
 		vkCreateFence(m_logicalDevice, &fenceInfo, nullptr, &*it);
 	}
 
-	VkCommandBufferAllocateInfo allocInfo = {};
-	allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-	allocInfo.commandPool = m_commandPool;
-	allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-	allocInfo.commandBufferCount = (uint32_t)m_commandBuffers.size();
-
-	const VkResult result = vkAllocateCommandBuffers(m_logicalDevice, &allocInfo, m_commandBuffers.data());
-	if (result != VK_SUCCESS)
+	for (size_t i = 0; i < m_commandBuffers.size(); i++)
 	{
-		cemuLog_log(LogType::Force, "Failed to allocate command buffers: {}", result);
-		throw std::runtime_error(fmt::format("Failed to allocate command buffers: {}", result));
+		VkCommandBufferAllocateInfo allocInfo = {};
+		allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+		allocInfo.commandPool = m_commandPools[i];
+		allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+		allocInfo.commandBufferCount = 1;
+
+		const VkResult result = vkAllocateCommandBuffers(m_logicalDevice, &allocInfo, &m_commandBuffers[i]);
+		if (result != VK_SUCCESS)
+		{
+			cemuLog_log(LogType::Force, "Failed to allocate command buffers: {}", result);
+			throw std::runtime_error(fmt::format("Failed to allocate command buffers: {}", result));
+		}
 	}
 
 	for (auto& semItr : m_commandBufferSemaphores)
@@ -2207,6 +2230,7 @@ void VulkanRenderer::InitFirstCommandBuffer()
 
 	m_state.currentCommandBuffer = m_commandBuffers[m_commandBufferIndex];
 	vkResetFences(m_logicalDevice, 1, &m_cmdBufferFences[m_commandBufferIndex]);
+	WaitCommandBufferReset(m_commandBufferIndex);
 	VkCommandBufferBeginInfo beginInfo{};
 	beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
 	beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -2226,6 +2250,11 @@ void VulkanRenderer::ProcessFinishedCommandBuffers()
 		VkResult fenceStatus = vkGetFenceStatus(m_logicalDevice, m_cmdBufferFences[m_commandBufferSyncIndex]);
 		if (fenceStatus == VK_SUCCESS)
 		{
+			{
+				std::lock_guard lock(m_commandBufferResetMutex);
+				m_commandBuffersToReset.emplace_back(m_commandBufferSyncIndex);
+			}
+			m_commandBufferResetCondition.notify_all();
 			ProcessDestructionQueue();
 			m_uniformVarBufferReadIndex = m_cmdBufferUniformRingbufIndices[m_commandBufferSyncIndex];
 			m_commandBufferSyncIndex = (m_commandBufferSyncIndex + 1) % m_commandBuffers.size();
@@ -2245,6 +2274,57 @@ void VulkanRenderer::ProcessFinishedCommandBuffers()
 	{
 		LatteTextureReadback_UpdateFinishedTransfers(false);
 	}
+}
+
+void VulkanRenderer::CommandBufferResetThread()
+{
+	SetThreadName("vkCmdReset");
+#if BOOST_OS_LINUX
+	// this is light work, keep it on the slowest cores
+	std::vector<uint32> maxFrequencies;
+	while (true)
+	{
+		std::ifstream file(fmt::format("/sys/devices/system/cpu/cpu{}/cpufreq/cpuinfo_max_freq", maxFrequencies.size()));
+		uint32 frequency;
+		if (!(file >> frequency))
+			break;
+		maxFrequencies.emplace_back(frequency);
+	}
+	if (maxFrequencies.size() > 1)
+	{
+		const uint32 slowest = *std::min_element(maxFrequencies.begin(), maxFrequencies.end());
+		cpu_set_t cores;
+		CPU_ZERO(&cores);
+		for (size_t i = 0; i < maxFrequencies.size(); i++)
+		{
+			if (maxFrequencies[i] == slowest)
+				CPU_SET(i, &cores);
+		}
+		sched_setaffinity(0, sizeof(cores), &cores);
+	}
+#endif
+	std::unique_lock lock(m_commandBufferResetMutex);
+	while (true)
+	{
+		m_commandBufferResetCondition.wait(lock, [this] { return m_commandBufferResetThreadStop || !m_commandBuffersToReset.empty(); });
+		if (m_commandBufferResetThreadStop)
+			break;
+		const size_t index = m_commandBuffersToReset.front();
+		m_commandBuffersToReset.erase(m_commandBuffersToReset.begin());
+		lock.unlock();
+		// keeps the memory of the command buffer for reuse
+		vkResetCommandPool(m_logicalDevice, m_commandPools[index], 0);
+		lock.lock();
+		m_commandBufferIsReset[index] = true;
+		m_commandBufferResetCondition.notify_all();
+	}
+}
+
+void VulkanRenderer::WaitCommandBufferReset(size_t commandBufferIndex)
+{
+	std::unique_lock lock(m_commandBufferResetMutex);
+	m_commandBufferResetCondition.wait(lock, [&] { return m_commandBufferIsReset[commandBufferIndex]; });
+	m_commandBufferIsReset[commandBufferIndex] = false;
 }
 
 void VulkanRenderer::WaitForNextFinishedCommandBuffer()
@@ -2326,7 +2406,7 @@ void VulkanRenderer::SubmitCommandBuffer(VkSemaphore signalSemaphore, VkSemaphor
 
 	m_state.currentCommandBuffer = m_commandBuffers[m_commandBufferIndex];
 	vkResetFences(m_logicalDevice, 1, &m_cmdBufferFences[m_commandBufferIndex]);
-	vkResetCommandBuffer(m_state.currentCommandBuffer, 0);
+	WaitCommandBufferReset(m_commandBufferIndex);
 
 	VkCommandBufferBeginInfo beginInfo{};
 	beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -3196,6 +3276,12 @@ void VulkanRenderer::SwapBuffers(bool swapTV, bool swapDRC)
 {
 	SubmitCommandBuffer();
 
+	// a descriptor set stays cached as long as its pipeline and textures exist, which can be the whole session. Sets that
+	// weren't used for a while are released, so open world games don't keep the sets of places they passed long ago
+	m_descriptorSetFrame++;
+	if ((m_descriptorSetFrame % 120) == 0)
+		ReleaseUnusedDescriptorSets(600);
+
 	if (swapTV && IsSwapchainInfoValid(true))
 		SwapBuffer(true);
 
@@ -3385,6 +3471,30 @@ void VulkanRenderer::DrawBackbufferQuad(LatteTextureView* texView, RendererOutpu
 
 void VulkanRenderer::CreateDescriptorPool()
 {
+	// for ImGui and the backbuffer blits, the sets of draws and surface copies come from the draw pools
+	std::array<VkDescriptorPoolSize, 2> poolSizes = {};
+	poolSizes[0].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+	poolSizes[0].descriptorCount = 1024 * 16;
+	poolSizes[1].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+	poolSizes[1].descriptorCount = 1024 * 16;
+
+	VkDescriptorPoolCreateInfo poolInfo = {};
+	poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+	poolInfo.poolSizeCount = poolSizes.size();
+	poolInfo.pPoolSizes = poolSizes.data();
+	poolInfo.maxSets = 1024 * 16;
+	poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+
+	if (vkCreateDescriptorPool(m_logicalDevice, &poolInfo, nullptr, &m_descriptorPool) != VK_SUCCESS)
+		UnrecoverableError("Failed to create descriptor pool!");
+
+	m_drawDescriptorPools.emplace_back(CreateDrawDescriptorPool());
+	if (m_drawDescriptorPools.back() == VK_NULL_HANDLE)
+		UnrecoverableError("Failed to create descriptor pool!");
+}
+
+VkDescriptorPool VulkanRenderer::CreateDrawDescriptorPool()
+{
 	std::array<VkDescriptorPoolSize, 4> poolSizes = {};
 	poolSizes[0].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 	poolSizes[0].descriptorCount = 1024 * 128;
@@ -3402,8 +3512,45 @@ void VulkanRenderer::CreateDescriptorPool()
 	poolInfo.maxSets = 1024 * 256;
 	poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
 
-	if (vkCreateDescriptorPool(m_logicalDevice, &poolInfo, nullptr, &m_descriptorPool) != VK_SUCCESS)
-		UnrecoverableError("Failed to create descriptor pool!");
+	VkDescriptorPool pool = VK_NULL_HANDLE;
+	if (vkCreateDescriptorPool(m_logicalDevice, &poolInfo, nullptr, &pool) != VK_SUCCESS)
+		return VK_NULL_HANDLE;
+	return pool;
+}
+
+// Drivers like the one for Adreno GPUs don't let a pool hold more than it was created for, and some games use more
+// descriptors within a few seconds than one pool has, for example Need for Speed: Most Wanted U while driving through
+// the city. So pools are added when the others are full. Returns the pool of the set, or VK_NULL_HANDLE.
+VkDescriptorPool VulkanRenderer::AllocateDrawDescriptorSet(VkDescriptorSetLayout layout, VkDescriptorSet& descriptorSet)
+{
+	constexpr size_t MAX_DRAW_DESCRIPTOR_POOLS = 8;
+	VkDescriptorSetAllocateInfo allocInfo = {};
+	allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+	allocInfo.descriptorSetCount = 1;
+	allocInfo.pSetLayouts = &layout;
+	// start with the pool that worked last time
+	for (size_t i = 0; i < m_drawDescriptorPools.size(); i++)
+	{
+		const size_t index = (m_drawDescriptorPoolIndex + i) % m_drawDescriptorPools.size();
+		allocInfo.descriptorPool = m_drawDescriptorPools[index];
+		if (vkAllocateDescriptorSets(m_logicalDevice, &allocInfo, &descriptorSet) == VK_SUCCESS)
+		{
+			m_drawDescriptorPoolIndex = index;
+			return m_drawDescriptorPools[index];
+		}
+	}
+	if (m_drawDescriptorPools.size() >= MAX_DRAW_DESCRIPTOR_POOLS)
+		return VK_NULL_HANDLE;
+	VkDescriptorPool pool = CreateDrawDescriptorPool();
+	if (pool == VK_NULL_HANDLE)
+		return VK_NULL_HANDLE;
+	m_drawDescriptorPools.emplace_back(pool);
+	cemuLog_log(LogType::Force, "Vulkan: Descriptor pools full, added pool {}", m_drawDescriptorPools.size());
+	allocInfo.descriptorPool = pool;
+	if (vkAllocateDescriptorSets(m_logicalDevice, &allocInfo, &descriptorSet) != VK_SUCCESS)
+		return VK_NULL_HANDLE;
+	m_drawDescriptorPoolIndex = m_drawDescriptorPools.size() - 1;
+	return pool;
 }
 
 VkDescriptorSet VulkanRenderer::backbufferBlit_createDescriptorSet(VkDescriptorSetLayout descriptor_set_layout, LatteTextureViewVk* texViewVk, bool useLinearTexFilter)
@@ -3560,6 +3707,28 @@ void VulkanRenderer::ProcessDestructionQueue()
 		++it;
 	}
 	m_spinlockDestructionQueue.unlock();
+}
+
+void VulkanRenderer::ReleaseUnusedDescriptorSets(uint32 minUnusedFrames)
+{
+	std::vector<VkDescriptorSetInfo*> unused;
+	for (auto& pipelines : m_pipeline_info_cache)
+	{
+		for (auto& pipeline : pipelines.second)
+		{
+			for (auto shaderType : {LatteConst::ShaderType::Vertex, LatteConst::ShaderType::Pixel, LatteConst::ShaderType::Geometry})
+			{
+				for (auto& entry : pipeline.second->GetDescriptorSetCache(shaderType))
+				{
+					if (m_descriptorSetFrame - entry.second->lastUsedFrame >= minUnusedFrames)
+						unused.emplace_back(entry.second);
+				}
+			}
+		}
+	}
+	// deleting removes them from the cache and queues the Vulkan descriptor sets for when the GPU is done with them
+	for (VkDescriptorSetInfo* dsInfo : unused)
+		delete dsInfo;
 }
 
 VkDescriptorSetInfo::~VkDescriptorSetInfo()
@@ -3755,6 +3924,69 @@ LatteTexture* VulkanRenderer::texture_createTextureEx(Latte::E_DIM dim, MPTR phy
 void VulkanRenderer::texture_setLatteTexture(LatteTextureView* textureView, uint32 textureUnit)
 {
 	m_state.boundTexture[textureUnit] = static_cast<LatteTextureViewVk*>(textureView);
+}
+
+static uint32 _GetUncompressedColorFormatSize(VkFormat format)
+{
+	switch (format)
+	{
+	case VK_FORMAT_R8_UNORM:
+	case VK_FORMAT_R8_SNORM:
+	case VK_FORMAT_R8_UINT:
+	case VK_FORMAT_R4G4_UNORM_PACK8:
+		return 1;
+	case VK_FORMAT_R8G8_UNORM:
+	case VK_FORMAT_R8G8_SNORM:
+	case VK_FORMAT_R16_UNORM:
+	case VK_FORMAT_R16_SNORM:
+	case VK_FORMAT_R16_UINT:
+	case VK_FORMAT_R16_SFLOAT:
+	case VK_FORMAT_R4G4B4A4_UNORM_PACK16:
+	case VK_FORMAT_R5G6B5_UNORM_PACK16:
+	case VK_FORMAT_R5G5B5A1_UNORM_PACK16:
+	case VK_FORMAT_A1R5G5B5_UNORM_PACK16:
+		return 2;
+	case VK_FORMAT_R8G8B8A8_UNORM:
+	case VK_FORMAT_R8G8B8A8_SRGB:
+	case VK_FORMAT_R8G8B8A8_SNORM:
+	case VK_FORMAT_R8G8B8A8_UINT:
+	case VK_FORMAT_R8G8B8A8_SINT:
+	case VK_FORMAT_R16G16_UNORM:
+	case VK_FORMAT_R16G16_SFLOAT:
+	case VK_FORMAT_R32_UINT:
+	case VK_FORMAT_R32_SFLOAT:
+	case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+	case VK_FORMAT_A2R10G10B10_SNORM_PACK32:
+	case VK_FORMAT_B10G11R11_UFLOAT_PACK32:
+		return 4;
+	case VK_FORMAT_R16G16B16A16_UNORM:
+	case VK_FORMAT_R16G16B16A16_SNORM:
+	case VK_FORMAT_R16G16B16A16_UINT:
+	case VK_FORMAT_R16G16B16A16_SFLOAT:
+	case VK_FORMAT_R32G32_UINT:
+	case VK_FORMAT_R32G32_SFLOAT:
+		return 8;
+	case VK_FORMAT_R32G32B32A32_UINT:
+	case VK_FORMAT_R32G32B32A32_SFLOAT:
+		return 16;
+	default:
+		return 0;
+	}
+}
+
+// Color textures are created with VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, so a view can use any format of the same size.
+// That only gives the console's result if both host formats store the bits like the guest formats do
+bool VulkanRenderer::texture_canAliasWithFormat(const LatteTexture* texture, Latte::E_GX2SURFFMT format) const
+{
+	const LatteTextureVk* textureVk = static_cast<const LatteTextureVk*>(texture);
+	if (texture->isDepth || textureVk->m_isAlternateFormat || Latte::IsCompressedFormat(texture->format) || Latte::IsCompressedFormat(format))
+		return false;
+	FormatInfoVK viewFormatInfo;
+	const_cast<VulkanRenderer*>(this)->GetTextureFormatInfoVK(format, false, texture->dim, 0, 0, &viewFormatInfo);
+	if (viewFormatInfo.isAlternateFormat)
+		return false;
+	uint32 size = _GetUncompressedColorFormatSize(textureVk->GetFormat());
+	return size != 0 && size == _GetUncompressedColorFormatSize(viewFormatInfo.vkImageFormat);
 }
 
 void VulkanRenderer::texture_copyImageSubData(LatteTexture* src, sint32 srcMip, sint32 effectiveSrcX, sint32 effectiveSrcY, sint32 srcSlice, LatteTexture* dst, sint32 dstMip, sint32 effectiveDstX, sint32 effectiveDstY, sint32 dstSlice, sint32 effectiveCopyWidth, sint32 effectiveCopyHeight, sint32 srcDepth)
@@ -4483,6 +4715,7 @@ VKRObjectDescriptorSet::VKRObjectDescriptorSet()
 VKRObjectDescriptorSet::~VKRObjectDescriptorSet()
 {
 	auto vkr = VulkanRenderer::GetInstance();
-	vkFreeDescriptorSets(vkr->GetLogicalDevice(), vkr->GetDescriptorPool(), 1, &descriptorSet);
+	if (descriptorSet != VK_NULL_HANDLE)
+		vkFreeDescriptorSets(vkr->GetLogicalDevice(), pool, 1, &descriptorSet);
 	performanceMonitor.vk.numDescriptorSets.decrement();
 }
