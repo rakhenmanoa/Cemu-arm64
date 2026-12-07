@@ -494,6 +494,7 @@ LatteCMDPtr LatteCP_itWaitRegMem(LatteCMDPtr cmd, uint32 nWords)
 	{
 		// wait for memory address
 		performanceMonitor.gpuTime_fenceTime.beginMeasuring();
+		uint64 waitStartTsc = 0;
 		while (true)
 		{
 			uint32 fenceMemValue = _swapEndianU32(*fencePtr);
@@ -548,6 +549,13 @@ LatteCMDPtr LatteCP_itWaitRegMem(LatteCMDPtr cmd, uint32 nWords)
 			// check if any GPU events happened
 			LatteTiming_HandleTimedVsync();
 			LatteAsyncCommands_checkAndExecute();
+
+			// after a short spin, back off so a long wait doesn't keep a host core at 100%
+			const uint64 currentTsc = PPCTimer_getRawTsc();
+			if (waitStartTsc == 0)
+				waitStartTsc = currentTsc;
+			else if (currentTsc - waitStartTsc > PPCTimer_microsecondsToTsc(IDLE_SPIN_MICROSECONDS))
+				std::this_thread::sleep_for(std::chrono::microseconds(20));
 		}
 		performanceMonitor.gpuTime_fenceTime.endMeasuring();
 	}
