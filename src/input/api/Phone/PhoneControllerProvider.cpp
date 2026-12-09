@@ -3,6 +3,8 @@
 #include "input/api/Phone/PhoneMotionMath.h"
 
 #include "WindowSystem.h"
+#include <cstdlib>
+#include <string>
 
 namespace
 {
@@ -114,7 +116,16 @@ void PhoneControllerProvider::motion_thread()
 			previous = now;
 
 			float accHandler[3], gyroHandler[3];
-			PhoneHw::toMotionHandlerFrame(WindowSystem::GetWindowInfo().rotation.load(), acc, gyro, accHandler, gyroHandler);
+			static const bool gamepadFrame = []
+			{
+				const char* frame = std::getenv("PHONE_MOTION_FRAME");
+				return frame && std::string(frame) == "gamepad";
+			}();
+			const int rotation = WindowSystem::GetWindowInfo().rotation.load();
+			if (gamepadFrame)
+				PhoneHw::toMotionHandlerFrame(rotation, acc, gyro, accHandler, gyroHandler);
+			else
+				PhoneHw::toMotionHandlerFrameAndroid(rotation, acc, gyro, accHandler, gyroHandler);
 
 			std::lock_guard lock(m_motion_mutex);
 			m_motion_handler.processMotionSample(dt, gyroHandler[0], gyroHandler[1], gyroHandler[2],

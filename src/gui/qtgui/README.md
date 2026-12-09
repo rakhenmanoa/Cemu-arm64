@@ -72,6 +72,8 @@ phone to the emulated controller. In the mobile interface: **Controllers › Pho
   accelerometer` and `--sensor gyroscope` are started (with `stdbuf`) while a game reads the motion and stopped afterwards. A thread polls them at about 120 Hz while a game reads
   the motion, and stops 3 s after the last read. The samples go through the same filter as DSU motion (`WiiUMotionHandler`). The
   axes follow the rotation of the game image (Settings › Game rotation), so the phone is held the way the image is turned.
+  By default the axes of the phone are handed to the handler as the Android port does (a phone held upright rests like a GamePad lying flat);
+  `PHONE_MOTION_FRAME=gamepad` makes a phone lying flat correspond to a GamePad lying flat instead.
   `PhoneMotionMath.h` documents the conversion: it was checked by replaying the VPAD attitude matrices captured on a real
   GamePad (end of `MotionSample.h`).
 - **Vibration**: the rumble of the GamePad (VPAD) starts and stops the vibration motor. Looked for in this order: an input
