@@ -910,6 +910,7 @@ std::vector<uint8> s_pageUploadBuffer;
 std::vector<class BufferCacheNode*> s_allCacheNodes;
 
 void LatteBufferCache_removeSingleNodeFromTree(BufferCacheNode* node);
+static void LatteBufferCache_evictRecent(BufferCacheNode* node);
 
 class BufferCacheNode
 {
@@ -919,6 +920,7 @@ class BufferCacheNode
 public:
 	~BufferCacheNode()
 	{
+		LatteBufferCache_evictRecent(this); // every way of deleting a node ends up here
 		if (m_hasCacheAlloc)
 			g_deallocateQueue.emplace_back(m_cacheOffset); // release after current drawcall
 		// remove from array
@@ -1655,14 +1657,49 @@ void LatteBufferCache_removeSingleNodeFromTree(BufferCacheNode* node)
 	g_gpuBufferCache.RemoveRange(node->GetRangeBegin(), node->GetRangeEnd());
 }
 
+// Draws tend to ask for the same few ranges over and over. A small cache of the most recently returned nodes saves the
+// interval tree lookup. Entries are removed when a node is deleted
+static constexpr size_t kRecentNodeCacheSize = 8;
+static BufferCacheNode* s_recentNodes[kRecentNodeCacheSize]{};
+static uint32 s_recentNodeCursor = 0;
+
+static void LatteBufferCache_evictRecent(BufferCacheNode* node)
+{
+	for (size_t i = 0; i < kRecentNodeCacheSize; i++)
+	{
+		if (s_recentNodes[i] == node)
+			s_recentNodes[i] = nullptr;
+	}
+}
+
+static void LatteBufferCache_insertRecent(BufferCacheNode* node)
+{
+	for (size_t i = 0; i < kRecentNodeCacheSize; i++)
+	{
+		if (s_recentNodes[i] == node)
+			return;
+	}
+	s_recentNodes[s_recentNodeCursor] = node;
+	s_recentNodeCursor = (s_recentNodeCursor + 1) & (kRecentNodeCacheSize - 1);
+}
+
 BufferCacheNode* LatteBufferCache_reserveRange(MPTR physAddress, uint32 size)
 {
+	for (size_t i = 0; i < kRecentNodeCacheSize; i++)
+	{
+		BufferCacheNode* n = s_recentNodes[i];
+		if (n && physAddress >= n->GetRangeBegin() && physAddress < n->GetRangeEnd() && size <= (n->GetRangeEnd() - physAddress))
+			return n;
+	}
 	MPTR rangeStart = physAddress - (physAddress % CACHE_PAGE_SIZE);
 	MPTR rangeEnd = (physAddress + size + CACHE_PAGE_SIZE_M1) & ~CACHE_PAGE_SIZE_M1;
 
 	BufferCacheNode* range = g_gpuBufferCache.GetRange(physAddress);
 	if (range && physAddress >= range->GetRangeBegin() && (physAddress+size) <= range->GetRangeEnd())
+	{
+		LatteBufferCache_insertRecent(range);
 		return range;
+	}
 	// no containing range found, we need to create a range and potentially merge with any overlapping ranges
 	g_gpuBufferCache.GetOverlappingRanges(rangeStart, rangeEnd, s_gpuCacheQueryResult);
 	if (s_gpuCacheQueryResult.empty())
@@ -1670,6 +1707,7 @@ BufferCacheNode* LatteBufferCache_reserveRange(MPTR physAddress, uint32 size)
 		// no overlaps we can just create a new blank range
 		BufferCacheNode* newRange = BufferCacheNode::Create(rangeStart, rangeEnd, s_gpuCacheQueryResult);
 		g_gpuBufferCache.AddRange(rangeStart, rangeEnd, newRange);
+		LatteBufferCache_insertRecent(newRange);
 		return newRange;
 	}
 	else
@@ -1681,6 +1719,7 @@ BufferCacheNode* LatteBufferCache_reserveRange(MPTR physAddress, uint32 size)
 			g_gpuBufferCache.RemoveRange(it->GetRangeBegin(), it->GetRangeEnd()); // remove from interval tree, BufferCacheNode::Create below will delete the range objects
 		BufferCacheNode* newRange = BufferCacheNode::Create(mergedRangeStart, mergedRangeEnd, s_gpuCacheQueryResult);
 		g_gpuBufferCache.AddRange(mergedRangeStart, mergedRangeEnd, newRange);
+		LatteBufferCache_insertRecent(newRange);
 		return newRange;
 	}
 }

@@ -979,6 +979,56 @@ private:
 		vkTexture->SetImageLayout(subresourceRange, newLayout);
 	}
 
+	// two image barriers in one vkCmdPipelineBarrier (e.g. source and destination of a copy). Falls back to two separate
+	// barriers when both refer to overlapping subresources of the same image
+	template<uint32 TSrcSyncOpA, uint32 TDstSyncOpA, uint32 TSrcSyncOpB, uint32 TDstSyncOpB>
+	void barrier_image2(LatteTextureVk* texA, VkImageSubresourceLayers& subA, VkImageLayout newLayoutA,
+						LatteTextureVk* texB, VkImageSubresourceLayers& subB, VkImageLayout newLayoutB)
+	{
+		if (texA == texB && subA.mipLevel == subB.mipLevel &&
+			subA.baseArrayLayer < subB.baseArrayLayer + subB.layerCount &&
+			subB.baseArrayLayer < subA.baseArrayLayer + subA.layerCount)
+		{
+			barrier_image<TSrcSyncOpA, TDstSyncOpA>(texA, subA, newLayoutA);
+			barrier_image<TSrcSyncOpB, TDstSyncOpB>(texB, subB, newLayoutB);
+			return;
+		}
+		auto makeRange = [](const VkImageSubresourceLayers& sub) {
+			VkImageSubresourceRange r{};
+			r.aspectMask = sub.aspectMask;
+			r.baseArrayLayer = sub.baseArrayLayer;
+			r.layerCount = sub.layerCount;
+			r.baseMipLevel = sub.mipLevel;
+			r.levelCount = 1;
+			return r;
+		};
+		VkImageSubresourceRange rangeA = makeRange(subA);
+		VkImageSubresourceRange rangeB = makeRange(subB);
+		VkPipelineStageFlags srcStagesA = 0, dstStagesA = 0, srcStagesB = 0, dstStagesB = 0;
+		VkImageMemoryBarrier barriers[2]{};
+		barriers[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+		barriers[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		barriers[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		barriers[0].image = texA->GetImageObj()->m_image;
+		barriers[0].subresourceRange = rangeA;
+		barriers[0].oldLayout = texA->GetImageLayout(rangeA);
+		barriers[0].newLayout = newLayoutA;
+		barrier_calcStageAndMask<TSrcSyncOpA>(srcStagesA, barriers[0].srcAccessMask);
+		barrier_calcStageAndMask<TDstSyncOpA>(dstStagesA, barriers[0].dstAccessMask);
+		barriers[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+		barriers[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		barriers[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		barriers[1].image = texB->GetImageObj()->m_image;
+		barriers[1].subresourceRange = rangeB;
+		barriers[1].oldLayout = texB->GetImageLayout(rangeB);
+		barriers[1].newLayout = newLayoutB;
+		barrier_calcStageAndMask<TSrcSyncOpB>(srcStagesB, barriers[1].srcAccessMask);
+		barrier_calcStageAndMask<TDstSyncOpB>(dstStagesB, barriers[1].dstAccessMask);
+		vkCmdPipelineBarrier(m_state.currentCommandBuffer, srcStagesA | srcStagesB, dstStagesA | dstStagesB, 0, 0, nullptr, 0, nullptr, 2, barriers);
+		texA->SetImageLayout(rangeA, newLayoutA);
+		texB->SetImageLayout(rangeB, newLayoutB);
+	}
+
 
 public:
 	bool GetDisableMultithreadedCompilation() const { return m_featureControl.disableMultithreadedCompilation; }
