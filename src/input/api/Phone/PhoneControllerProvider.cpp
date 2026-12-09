@@ -75,6 +75,7 @@ MotionSample PhoneControllerProvider::get_motion_sample()
 	if (!has_motion())
 		return {};
 	m_last_request = now_ticks();
+	m_request_count++;
 	ensure_motion_thread();
 	std::lock_guard lock(m_motion_mutex);
 	return m_sample;
@@ -103,6 +104,8 @@ void PhoneControllerProvider::motion_thread()
 	}
 	auto previous = clock::now() - kPollInterval;
 	auto next = clock::now();
+	auto lastReport = clock::now();
+	unsigned processed = 0, missed = 0;
 	while (!m_shutdown)
 	{
 		const auto now = clock::now();
@@ -110,8 +113,21 @@ void PhoneControllerProvider::motion_thread()
 			break;
 
 		double acc[3], gyro[3];
-		if (m_imu.read(acc, gyro))
+		const bool haveSample = m_imu.read(acc, gyro);
+		if (!haveSample)
+			missed++;
+		static const bool debug = std::getenv("PHONE_MOTION_DEBUG") != nullptr;
+		if (debug && now - lastReport >= std::chrono::seconds(1))
 		{
+			cemuLog_log(LogType::Force, "Phone input: motion: game read it {} times, {} samples, {} without data; acc {:.2f} {:.2f} {:.2f} m/s2, gyro {:.3f} {:.3f} {:.3f} rad/s",
+			            m_request_count.exchange(0), processed, missed, acc[0], acc[1], acc[2], gyro[0], gyro[1], gyro[2]);
+			processed = missed = 0;
+		}
+		if (now - lastReport >= std::chrono::seconds(1))
+			lastReport = now;
+		if (haveSample)
+		{
+			processed++;
 			const float dt = std::chrono::duration<float>(now - previous).count();
 			previous = now;
 

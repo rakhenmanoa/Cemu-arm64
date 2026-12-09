@@ -55,5 +55,6 @@ private:
 	std::thread m_thread;
 	std::atomic_bool m_running{false};
 	std::atomic_bool m_shutdown{false};
+	std::atomic<unsigned> m_request_count{0}; // reads of the motion by the game, for PHONE_MOTION_DEBUG
 	std::atomic<std::chrono::steady_clock::rep> m_last_request{0};
 };
