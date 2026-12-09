@@ -43,6 +43,8 @@ private:
 
 	std::once_flag m_probe_once;
 	PhoneHw::Imu m_imu;
+	bool m_imu_available = false;
+	std::string m_imu_description;
 	PhoneHw::Haptics m_haptics;
 
 	std::mutex m_motion_mutex;

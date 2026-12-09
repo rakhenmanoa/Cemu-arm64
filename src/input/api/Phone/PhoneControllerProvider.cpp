@@ -31,9 +31,13 @@ void PhoneControllerProvider::probe()
 {
 	std::call_once(m_probe_once, [this]()
 	{
-		m_imu.open();
+		// the sensors are only probed here: they are opened again while motion is requested, so that
+		// the ssccli children (SLPI sampling) don't keep running when nobody needs them
+		m_imu_available = m_imu.open();
+		m_imu_description = m_imu.description();
+		m_imu.close();
 		m_haptics.open();
-		cemuLog_log(LogType::Force, "Phone input: {}", m_imu.description());
+		cemuLog_log(LogType::Force, "Phone input: {}", m_imu_description);
 		cemuLog_log(LogType::Force, "Phone input: {}", m_haptics.description());
 	});
 }
@@ -49,7 +53,7 @@ std::vector<std::shared_ptr<ControllerBase>> PhoneControllerProvider::get_contro
 bool PhoneControllerProvider::has_motion()
 {
 	probe();
-	return m_imu.isOpen();
+	return m_imu_available;
 }
 
 bool PhoneControllerProvider::has_rumble()
@@ -61,7 +65,7 @@ bool PhoneControllerProvider::has_rumble()
 std::string PhoneControllerProvider::description()
 {
 	probe();
-	return m_imu.description() + "\n" + m_haptics.description();
+	return m_imu_description + "\n" + m_haptics.description();
 }
 
 MotionSample PhoneControllerProvider::get_motion_sample()
@@ -90,6 +94,11 @@ void PhoneControllerProvider::ensure_motion_thread()
 void PhoneControllerProvider::motion_thread()
 {
 	using clock = std::chrono::steady_clock;
+	if (!m_imu.open())
+	{
+		m_running = false;
+		return;
+	}
 	auto previous = clock::now() - kPollInterval;
 	auto next = clock::now();
 	while (!m_shutdown)
@@ -118,6 +127,7 @@ void PhoneControllerProvider::motion_thread()
 			next = clock::now(); // late: don't try to catch up
 		std::this_thread::sleep_until(next);
 	}
+	m_imu.close();
 	m_running = false;
 }
 

@@ -67,7 +67,9 @@ Everything is stored in the same `settings.xml` as the desktop interface.
 phone to the emulated controller. In the mobile interface: **Controllers › Phone** (the section only shows what the phone has).
 
 - **Motion**: `PhoneHardware.cpp` reads the accelerometer and the gyroscope from `/sys/bus/iio/devices/iio:device*`
-  (`in_accel_*_raw`, `in_anglvel_*_raw`, scale, offset and `mount_matrix`). A thread polls them at about 120 Hz while a game reads
+  (`in_accel_*_raw`, `in_anglvel_*_raw`, scale, offset and `mount_matrix`). Phones whose sensors sit behind the SLPI
+  (Qualcomm, no IIO device, e.g. the Xiaomi 12T Pro on Arch Linux ARM) are read through libssc instead: `ssccli --sensor
+  accelerometer` and `--sensor gyroscope` are started (with `stdbuf`) while a game reads the motion and stopped afterwards. A thread polls them at about 120 Hz while a game reads
   the motion, and stops 3 s after the last read. The samples go through the same filter as DSU motion (`WiiUMotionHandler`). The
   axes follow the rotation of the game image (Settings › Game rotation), so the phone is held the way the image is turned.
   `PhoneMotionMath.h` documents the conversion: it was checked by replaying the VPAD attitude matrices captured on a real
