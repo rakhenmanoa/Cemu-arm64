@@ -19,6 +19,13 @@ add_library(CemuInput
 	api/Keyboard/KeyboardControllerProvider.cpp
 	api/Keyboard/KeyboardController.cpp
 	api/Keyboard/KeyboardController.h
+	api/Phone/PhoneController.cpp
+	api/Phone/PhoneController.h
+	api/Phone/PhoneControllerProvider.cpp
+	api/Phone/PhoneControllerProvider.h
+	api/Phone/PhoneHardware.cpp
+	api/Phone/PhoneHardware.h
+	api/Phone/PhoneMotionMath.h
 	emulated/ProController.cpp
 	emulated/EmulatedController.h
 	emulated/EmulatedController.cpp

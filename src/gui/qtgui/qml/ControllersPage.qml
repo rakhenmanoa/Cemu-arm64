@@ -14,10 +14,12 @@ Item {
     property var player0: ({"enabled": false, "type": "", "devices": []})
     property var devices: []
     property var pressed: []
+    property var phone: ({"hasMotion": false, "hasRumble": false, "motion": false, "rumble": false, "strength": 1.0, "description": ""})
 
     function reload() {
         player0 = cemu.inputPlayer(player)
         devices = cemu.availableInputDevices()
+        phone = cemu.phoneInput()
     }
 
     function hasKeyboard() {
@@ -146,6 +148,94 @@ Item {
                     pending = true
                 }
                 Component.onCompleted: pending = cemu.touchGamepadEditPending()
+            }
+
+            SectionHeader {
+                text: qsTr("PHONE")
+                visible: page.player0.enabled
+            }
+
+            SwitchDelegate {
+                id: motionSwitch
+                Layout.fillWidth: true
+                leftPadding: 16
+                rightPadding: 16
+                visible: page.player0.enabled && page.phone.hasMotion
+                text: qsTr("Motion controls")
+                checked: page.phone.motion
+                onToggled: {
+                    if (!cemu.setPhoneMotion(checked))
+                        checked = Qt.binding(function() { return page.phone.motion })
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                visible: motionSwitch.visible
+                wrapMode: Text.Wrap
+                font.pixelSize: 12
+                opacity: 0.6
+                text: qsTr("Uses the accelerometer and the gyroscope of the phone as the motion sensors of the GamePad. Hold the phone the way the game image is turned (see Game rotation in the settings).")
+            }
+
+            SwitchDelegate {
+                id: rumbleSwitch
+                Layout.fillWidth: true
+                leftPadding: 16
+                rightPadding: 16
+                visible: page.player0.enabled && page.phone.hasRumble
+                text: qsTr("Vibration")
+                checked: page.phone.rumble
+                onToggled: {
+                    if (!cemu.setPhoneRumble(checked, strengthSlider.value))
+                        checked = Qt.binding(function() { return page.phone.rumble })
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                visible: rumbleSwitch.visible && rumbleSwitch.checked
+                spacing: 12
+                Label { text: qsTr("Strength") }
+                Slider {
+                    id: strengthSlider
+                    Layout.fillWidth: true
+                    from: 0.1
+                    to: 1.0
+                    stepSize: 0.1
+                    value: page.phone.strength
+                    onPressedChanged: {
+                        if (!pressed)
+                            cemu.setPhoneRumble(true, value)
+                    }
+                }
+                Button {
+                    text: qsTr("Test")
+                    onClicked: cemu.testPhoneVibration(strengthSlider.value)
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                visible: rumbleSwitch.visible
+                wrapMode: Text.Wrap
+                font.pixelSize: 12
+                opacity: 0.6
+                text: qsTr("The phone vibrates when the game rumbles the GamePad.")
+            }
+            Label {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                Layout.topMargin: 6
+                visible: page.player0.enabled && !page.phone.hasMotion && !page.phone.hasRumble
+                wrapMode: Text.Wrap
+                font.pixelSize: 12
+                opacity: 0.6
+                text: qsTr("No motion sensor or vibration motor found on this phone.") + "\n" + page.phone.description
             }
 
             SectionHeader { text: qsTr("ASSIGNED CONTROLLER") }

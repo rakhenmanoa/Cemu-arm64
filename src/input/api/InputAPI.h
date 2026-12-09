@@ -13,6 +13,7 @@ namespace InputAPI
 		DSUClient,
 		GameCube,
 		Wiimote,
+		Phone,
 
 		WGIGamepad,
 		WGIRawController,
@@ -36,6 +37,8 @@ namespace InputAPI
 			return "GameCube";
 		case DSUClient:
 			return "DSUController";
+		case Phone:
+			return "PhoneController";
 		case WGIGamepad:
 			return "WGIGamepad";
 		case WGIRawController:
@@ -65,6 +68,8 @@ namespace InputAPI
 			return DSUClient;
 		else if (str == to_string(SDLController))
 			return SDLController;
+		else if (str == to_string(Phone))
+			return Phone;
 		else if (str == "DSU") // legacy
 			return DSUClient;
 		

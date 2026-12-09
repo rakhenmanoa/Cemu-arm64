@@ -16,6 +16,7 @@
 #include "input/api/Keyboard/KeyboardControllerProvider.h"
 #include "input/api/DSU/DSUControllerProvider.h"
 #include "input/api/GameCube/GameCubeControllerProvider.h"
+#include "input/api/Phone/PhoneControllerProvider.h"
 
 #include "config/ActiveSettings.h"
 #include "input/ControllerFactory.h"
@@ -56,6 +57,9 @@ InputManager::InputManager()
 #endif
 #if HAS_DSU
 	create_provider<DSUControllerProvider>();
+#endif
+#if HAS_PHONE
+	create_provider<PhoneControllerProvider>();
 #endif
 #if defined(HAS_GAMECUBE) && HAS_GAMECUBE && defined(HAS_LIBUSB)
 	create_provider<GameCubeControllerProvider>();

@@ -106,5 +106,8 @@ package() {
     "$pkgdir/usr/share/icons/hicolor/128x128/apps/info.cemu.Cemu.png"
   install -Dm644 dist/linux/info.cemu.Cemu.metainfo.xml \
     "$pkgdir/usr/share/metainfo/info.cemu.Cemu.metainfo.xml"
+  # vibreur du téléphone (manette Wii U : retour de force)
+  install -Dm644 dist/linux/arch/70-cemu-phone.rules \
+    "$pkgdir/usr/lib/udev/rules.d/70-cemu-phone.rules"
   install -Dm644 LICENSE.txt "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

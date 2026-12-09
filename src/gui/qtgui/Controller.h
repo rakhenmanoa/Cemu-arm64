@@ -98,6 +98,12 @@ class Controller : public QObject
 	Q_INVOKABLE bool touchGamepadEditPending() const;
 	Q_INVOKABLE bool setTouchGamepadEnabled(bool enabled); // false: error signal emitted
 
+	// motion controls and vibration of the phone itself (player 1). {hasMotion, hasRumble, motion, rumble, strength, description}
+	Q_INVOKABLE QVariantMap phoneInput() const;
+	Q_INVOKABLE bool setPhoneMotion(bool enabled);                  // false: error signal emitted
+	Q_INVOKABLE bool setPhoneRumble(bool enabled, double strength); // strength 0.1 .. 1
+	Q_INVOKABLE void testPhoneVibration(double strength);
+
 	// title manager. type: 0 base, 1 update, 2 DLC, 3 system. format: 0 folder, 1 WUD/WUX, 2 WUA, 3 NUS, 4 WUHB
 	Q_INVOKABLE QVariantList titleEntries() const; // [{titleId, uid, name, path, inMlc, version, region, type, format}]
 	// {status: invalid|ok|overwrite|sameVersion|newerInstalled|differentType, name, target}

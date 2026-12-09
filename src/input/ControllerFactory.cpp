@@ -8,6 +8,7 @@
 #include "input/api/Keyboard/KeyboardController.h"
 #include "input/api/DSU/DSUController.h"
 #include "input/api/GameCube/GameCubeController.h"
+#include "input/api/Phone/PhoneController.h"
 
 #if BOOST_OS_WINDOWS
 #include "input/api/XInput/XInputController.h"
@@ -85,6 +86,10 @@ ControllerPtr ControllerFactory::CreateController(InputAPI::Type api, std::strin
 			const auto index = ConvertString<uint32>(uuid);
 			return std::make_shared<DSUController>(index);
 		}
+#endif
+#if HAS_PHONE
+	case InputAPI::Phone:
+		return std::make_shared<PhoneController>();
 #endif
 #if defined(HAS_GAMECUBE) && HAS_GAMECUBE && defined(HAS_LIBUSB)
 	case InputAPI::GameCube:
@@ -167,6 +172,10 @@ ControllerProviderPtr ControllerFactory::CreateControllerProvider(InputAPI::Type
 			}
 		}
 
+#endif
+#if HAS_PHONE
+	case InputAPI::Phone:
+		return std::make_shared<PhoneControllerProvider>();
 #endif
 #if defined(HAS_GAMECUBE) && HAS_GAMECUBE && defined(HAS_LIBUSB)
 	case InputAPI::GameCube:

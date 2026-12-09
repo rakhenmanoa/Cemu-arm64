@@ -18,6 +18,7 @@ add_library(CemuQtBridge STATIC
   MobileTouchGamepad.cpp
   MobileGameProfile.cpp
   MobileInputMapping.cpp
+  MobilePhoneInput.cpp
   MobileBackend.h
 )
 

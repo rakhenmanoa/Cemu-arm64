@@ -290,6 +290,46 @@ bool Controller::setTouchGamepadEnabled(bool enabled)
 	return ok;
 }
 
+// ---- motion controls and vibration of the phone ----
+
+QVariantMap Controller::phoneInput() const
+{
+	const auto state = MobileBackend::GetPhoneInput(0);
+	QVariantMap v;
+	v[QStringLiteral("hasMotion")] = state.hasMotion;
+	v[QStringLiteral("hasRumble")] = state.hasRumble;
+	v[QStringLiteral("motion")] = state.motionEnabled;
+	v[QStringLiteral("rumble")] = state.rumbleEnabled;
+	v[QStringLiteral("strength")] = (double)state.rumbleStrength;
+	v[QStringLiteral("description")] = QString::fromStdString(state.description);
+	return v;
+}
+
+bool Controller::setPhoneMotion(bool enabled)
+{
+	std::string error;
+	const bool ok = MobileBackend::SetPhoneMotionEnabled(0, enabled, error);
+	if (!ok)
+		Q_EMIT errorOccurred(QString::fromStdString(error));
+	Q_EMIT inputChanged();
+	return ok;
+}
+
+bool Controller::setPhoneRumble(bool enabled, double strength)
+{
+	std::string error;
+	const bool ok = MobileBackend::SetPhoneRumbleEnabled(0, enabled, (float)strength, error);
+	if (!ok)
+		Q_EMIT errorOccurred(QString::fromStdString(error));
+	Q_EMIT inputChanged();
+	return ok;
+}
+
+void Controller::testPhoneVibration(double strength)
+{
+	MobileBackend::TestPhoneVibration((float)strength);
+}
+
 // ---- title manager ----
 
 namespace

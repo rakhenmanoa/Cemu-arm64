@@ -340,6 +340,23 @@ namespace MobileBackend
 	void SetTouchGamepadEditOnLaunch(bool edit);
 	bool IsTouchGamepadEditOnLaunch();
 
+	// ---- motion controls and vibration of the phone itself (the "Phone" device of the player: accelerometer, gyroscope and
+	// vibration motor read from /sys/bus/iio and /dev/input). Saved in the controller profile ----
+	struct PhoneInputState
+	{
+		bool hasMotion = false;   // an accelerometer or a gyroscope was found
+		bool hasRumble = false;   // a vibration motor was found
+		bool motionEnabled = false;
+		bool rumbleEnabled = false;
+		float rumbleStrength = 1.0f;
+		std::string description;  // what was found, what was tried
+	};
+	PhoneInputState GetPhoneInput(int player);
+	bool SetPhoneMotionEnabled(int player, bool enabled, std::string& errorOut);
+	bool SetPhoneRumbleEnabled(int player, bool enabled, float strength, std::string& errorOut);
+	// short pulse to check the vibration motor
+	void TestPhoneVibration(float strength);
+
 	// ---- navigation of the interface with a gamepad ----
 	enum NavAction
 	{
