@@ -4,6 +4,7 @@
 #include "PPCRecompilerIml.h"
 #include "Cafe/GameProfile/GameProfile.h"
 #include "IML/IML.h"
+#include "Cafe/HW/Latte/Core/LattePerfLog.h"
 
 ATTR_MS_ABI double frsqrte_espresso(double input);
 ATTR_MS_ABI double fres_espresso(double input);
@@ -216,6 +217,17 @@ bool PPCRecompilerImlGen_FSUB(ppcImlGenContext_t* ppcImlGenContext, uint32 opcod
 	DefinePS0(fprD, frD);
 	ppcImlGenContext->emitInst().make_fpr_r_r_r(IMLOperation::OP_FPR_SUB, fprD, fprA, fprB);
 	return true;
+}
+
+// Espresso fuses fmadd/fmsub/fnmadd/fnmsub (one rounding) and the interpreter does too (clang contracts a*c+b on
+// AArch64). Emitting a multiply and an add rounds twice and loses the low bits that games use for precise math
+// (a*c - p is the exact rounding error of p = a*c only when fused). AArch64 has fused instructions;
+// perf/tuning.txt jit_fma=<mask> picks where they are used (1 double precision ops, 2 single precision ops,
+// default 3; 0 restores the old two-step code for comparisons)
+static bool _UseFusedMultiplyAdd(bool singlePrecision)
+{
+	static const uint32 s_fma = (uint32)PerfLog::Tunable("jit_fma", 3);
+	return (s_fma & (singlePrecision ? 2 : 1)) != 0;
 }
 
 static bool PPCRecompiler_Fpr3OpEnabled()
