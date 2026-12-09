@@ -191,8 +191,11 @@ namespace LatteTouchGamepad
 		{
 			if (b.shape == Shape::kCircle)
 			{
+				// the face buttons are close to each other: their hit zones overlap, so that one finger placed
+				// between two of them presses both (A+B, B+Y...)
+				const float k = b.group == kGrpABXY ? 1.6f : 1.25f;
 				const float dx = x - b.cx, dy = y - b.cy;
-				return dx * dx + dy * dy <= (b.r * 1.25f) * (b.r * 1.25f);
+				return dx * dx + dy * dy <= (b.r * k) * (b.r * k);
 			}
 			return std::fabs(x - b.cx) <= b.r * 1.3f * 1.25f && std::fabs(y - b.cy) <= b.r * 1.25f;
 		}
@@ -200,6 +203,7 @@ namespace LatteTouchGamepad
 		// what a touch point controls: a button index, a stick (-1 left, -2 right) or nothing
 		enum : int
 		{
+			kOwnerButtons = -5, // a finger on the buttons: it presses whatever is under it, wherever it slides
 			kOwnerDpad = -4,
 			kOwnerScreen = -3,
 			kOwnerStickRight = -2,
@@ -361,20 +365,23 @@ namespace LatteTouchGamepad
 			SetPressed(s.right, dx > t);
 		}
 
-		// Same thresholds as the cross of wine-mobile-launcher, as fractions of the width of the cross: nothing near the
-		// center, then each axis on its own, so that the diagonals are pressed with one finger.
+		// Fractions of the width of the cross: nothing near the center, then eight sectors (four directions and four
+		// diagonals pressed with one finger).
 		void ApplyDpad(const Dpad& d, float x, float y)
 		{
 			const float dx = (x - d.cx) / (2.0f * d.r), dy = (y - d.cy) / (2.0f * d.r);
 			bool up = false, down = false, left = false, right = false;
 			if (std::hypot(dx, dy) > 0.12f)
 			{
-				if (std::fabs(dx) > 0.17f)
+				// eight sectors of 45 degrees: a direction counts when its axis is past 0.17 and not much smaller than
+				// the other one (tan 22.5 = 0.414), so the diagonals are as wide as the four directions
+				const float ax = std::fabs(dx), ay = std::fabs(dy);
+				if (ax > 0.17f && ax >= 0.414f * ay)
 				{
 					left = dx < 0;
 					right = dx > 0;
 				}
-				if (std::fabs(dy) > 0.17f)
+				if (ay > 0.17f && ay >= 0.414f * ax)
 				{
 					up = dy < 0;
 					down = dy > 0;
@@ -585,11 +592,11 @@ namespace LatteTouchGamepad
 					owner = kOwnerDpad;
 				else
 				{
-					for (size_t i = 0; i < layout.buttons.size(); i++)
+					for (const auto& b : layout.buttons)
 					{
-						if (Hit(layout.buttons[i], p.x, p.y))
+						if (Hit(b, p.x, p.y))
 						{
-							owner = (int)i;
+							owner = kOwnerButtons;
 							break;
 						}
 					}
@@ -612,10 +619,15 @@ namespace LatteTouchGamepad
 				ApplyDpad(layout.dpad, p.x, p.y);
 				dpadHeld = true;
 			}
-			else if (owner >= 0)
+			else if (owner == kOwnerButtons)
 			{
-				if (owner < 64)
-					buttonDown[owner] = true;
+				// evaluated at every move, not only where the finger came down: sliding from a button to the next
+				// one releases the first and presses the second, and a finger between two presses both
+				for (size_t i = 0; i < layout.buttons.size() && i < 64; i++)
+				{
+					if (Hit(layout.buttons[i], p.x, p.y))
+						buttonDown[i] = true;
+				}
 			}
 			else if (!screenDown)
 			{
