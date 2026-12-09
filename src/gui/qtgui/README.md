@@ -25,7 +25,7 @@ What it does today:
 - full screen Vulkan render window with keyboard, mouse and touch forwarding
 
 Not ported from the Android port: custom GPU drivers (Mesa is used), hotkeys, saves manager. The sticks of the
-on-screen gamepad are digital (8 directions). These stay in the desktop interface; both share the same configuration
+on-screen gamepad are digital (8 directions). Its cross is one control: a single finger sliding over it presses two directions at once (diagonals), with the same thresholds as the cross of wine-mobile-launcher. These stay in the desktop interface; both share the same configuration
 files.
 
 ## Layout

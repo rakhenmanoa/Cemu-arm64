@@ -58,9 +58,19 @@ namespace LatteTouchGamepad
 			int group = 0;
 		};
 
+		// the cross: one control for the four directions, a single finger can slide over it and press two directions
+		// at once (diagonals), like the cross of wine-mobile-launcher. r: half of its width.
+		struct Dpad
+		{
+			float cx, cy, r;
+			uint32 up, down, left, right;
+			int group = 0;
+		};
+
 		struct Layout
 		{
 			std::vector<Button> buttons;
+			Dpad dpad{};
 			Stick left{}, right{};
 			float defCx[kGrpCount] = {}, defCy[kGrpCount] = {}; // default group centers
 			float cx[kGrpCount] = {}, cy[kGrpCount] = {};		 // current group centers
@@ -86,11 +96,7 @@ namespace LatteTouchGamepad
 			l.buttons.push_back({B::kButtonId_X, "X", Shape::kCircle, abxyX, abxyY - off, br, kGrpABXY});
 			l.buttons.push_back({B::kButtonId_Y, "Y", Shape::kCircle, abxyX - off, abxyY, br, kGrpABXY});
 			// D-pad
-			const float dpadX = 0.30f * u, dpadY = 0.28f * u;
-			l.buttons.push_back({B::kButtonId_Up, "^", Shape::kCircle, dpadX, dpadY - off, br, kGrpDpad});
-			l.buttons.push_back({B::kButtonId_Down, "v", Shape::kCircle, dpadX, dpadY + off, br, kGrpDpad});
-			l.buttons.push_back({B::kButtonId_Left, "<", Shape::kCircle, dpadX - off, dpadY, br, kGrpDpad});
-			l.buttons.push_back({B::kButtonId_Right, ">", Shape::kCircle, dpadX + off, dpadY, br, kGrpDpad});
+			l.dpad = {0.30f * u, 0.28f * u, off + br, B::kButtonId_Up, B::kButtonId_Down, B::kButtonId_Left, B::kButtonId_Right, kGrpDpad};
 			// shoulders
 			const float sr = 0.04f * u, sy = 0.05f * u;
 			l.buttons.push_back({B::kButtonId_ZL, "ZL", Shape::kRect, 0.14f * u, sy, sr, kGrpZL});
@@ -115,6 +121,12 @@ namespace LatteTouchGamepad
 					const Stick& st = g == kGrpStickL ? l.left : l.right;
 					l.defCx[g] = st.cx;
 					l.defCy[g] = st.cy;
+					continue;
+				}
+				if (g == kGrpDpad)
+				{
+					l.defCx[g] = l.dpad.cx;
+					l.defCy[g] = l.dpad.cy;
 					continue;
 				}
 				for (const auto& b : l.buttons)
@@ -157,6 +169,13 @@ namespace LatteTouchGamepad
 				b.r *= cfg.scale;
 				l.extent[b.group] = std::max(l.extent[b.group], std::hypot(dx * cfg.scale, dy * cfg.scale) + GroupMemberExtent(b));
 			}
+			{
+				const GroupConfig& cfg = s_groups[kGrpDpad];
+				l.dpad.cx = l.cx[kGrpDpad];
+				l.dpad.cy = l.cy[kGrpDpad];
+				l.dpad.r *= cfg.scale;
+				l.extent[kGrpDpad] = l.dpad.r;
+			}
 			for (Stick* st : {&l.left, &l.right})
 			{
 				const GroupConfig& cfg = s_groups[st->group];
@@ -181,6 +200,7 @@ namespace LatteTouchGamepad
 		// what a touch point controls: a button index, a stick (-1 left, -2 right) or nothing
 		enum : int
 		{
+			kOwnerDpad = -4,
 			kOwnerScreen = -3,
 			kOwnerStickRight = -2,
 			kOwnerStickLeft = -1
@@ -339,6 +359,39 @@ namespace LatteTouchGamepad
 			SetPressed(s.down, dy > t);
 			SetPressed(s.left, dx < -t);
 			SetPressed(s.right, dx > t);
+		}
+
+		// Same thresholds as the cross of wine-mobile-launcher, as fractions of the width of the cross: nothing near the
+		// center, then each axis on its own, so that the diagonals are pressed with one finger.
+		void ApplyDpad(const Dpad& d, float x, float y)
+		{
+			const float dx = (x - d.cx) / (2.0f * d.r), dy = (y - d.cy) / (2.0f * d.r);
+			bool up = false, down = false, left = false, right = false;
+			if (std::hypot(dx, dy) > 0.12f)
+			{
+				if (std::fabs(dx) > 0.17f)
+				{
+					left = dx < 0;
+					right = dx > 0;
+				}
+				if (std::fabs(dy) > 0.17f)
+				{
+					up = dy < 0;
+					down = dy > 0;
+				}
+			}
+			SetPressed(d.up, up);
+			SetPressed(d.down, down);
+			SetPressed(d.left, left);
+			SetPressed(d.right, right);
+		}
+
+		void ReleaseDpad(const Dpad& d)
+		{
+			SetPressed(d.up, false);
+			SetPressed(d.down, false);
+			SetPressed(d.left, false);
+			SetPressed(d.right, false);
 		}
 
 		void ReleaseStick(const Stick& s, float* offset)
@@ -512,7 +565,7 @@ namespace LatteTouchGamepad
 
 		std::map<int, bool> seen;
 		bool buttonDown[64] = {};
-		bool leftHeld = false, rightHeld = false;
+		bool leftHeld = false, rightHeld = false, dpadHeld = false;
 		for (const auto& p : points)
 		{
 			if (!p.down)
@@ -528,6 +581,8 @@ namespace LatteTouchGamepad
 					owner = kOwnerStickLeft;
 				else if (dr <= layout.right.r * 1.4f)
 					owner = kOwnerStickRight;
+				else if (std::fabs(p.x - layout.dpad.cx) <= layout.dpad.r * 1.2f && std::fabs(p.y - layout.dpad.cy) <= layout.dpad.r * 1.2f)
+					owner = kOwnerDpad;
 				else
 				{
 					for (size_t i = 0; i < layout.buttons.size(); i++)
@@ -552,6 +607,11 @@ namespace LatteTouchGamepad
 				ApplyStick(layout.right, p.x, p.y, s_rightOffset);
 				rightHeld = true;
 			}
+			else if (owner == kOwnerDpad)
+			{
+				ApplyDpad(layout.dpad, p.x, p.y);
+				dpadHeld = true;
+			}
 			else if (owner >= 0)
 			{
 				if (owner < 64)
@@ -573,6 +633,8 @@ namespace LatteTouchGamepad
 		}
 		for (size_t i = 0; i < layout.buttons.size() && i < 64; i++)
 			SetPressed(layout.buttons[i].vpad, buttonDown[i]);
+		if (!dpadHeld)
+			ReleaseDpad(layout.dpad);
 		if (!leftHeld)
 			ReleaseStick(layout.left, s_leftOffset);
 		if (!rightHeld)
@@ -618,6 +680,27 @@ namespace LatteTouchGamepad
 				draw->AddRect(a, c, outline, b.r * 0.4f, 0, thickness);
 			}
 			drawLabel(b.label, b.cx, b.cy);
+		}
+		{
+			// the cross: two bars, the pressed directions filled, one outline around the whole shape
+			const Dpad& d = layout.dpad;
+			const float arm = d.r * 0.38f; // half thickness of a bar
+			auto isDown = [&](uint32 vpad) { return s_pressed.count(vpad) && s_pressed.at(vpad); };
+			draw->AddRectFilled(ImVec2(d.cx - d.r, d.cy - arm), ImVec2(d.cx + d.r, d.cy + arm), fillIdle, arm * 0.5f);
+			draw->AddRectFilled(ImVec2(d.cx - arm, d.cy - d.r), ImVec2(d.cx + arm, d.cy + d.r), fillIdle, arm * 0.5f);
+			if (isDown(d.up))
+				draw->AddRectFilled(ImVec2(d.cx - arm, d.cy - d.r), ImVec2(d.cx + arm, d.cy), fillDown, arm * 0.5f);
+			if (isDown(d.down))
+				draw->AddRectFilled(ImVec2(d.cx - arm, d.cy), ImVec2(d.cx + arm, d.cy + d.r), fillDown, arm * 0.5f);
+			if (isDown(d.left))
+				draw->AddRectFilled(ImVec2(d.cx - d.r, d.cy - arm), ImVec2(d.cx, d.cy + arm), fillDown, arm * 0.5f);
+			if (isDown(d.right))
+				draw->AddRectFilled(ImVec2(d.cx, d.cy - arm), ImVec2(d.cx + d.r, d.cy + arm), fillDown, arm * 0.5f);
+			const ImVec2 outlinePoints[12] = {
+				{d.cx - arm, d.cy - d.r}, {d.cx + arm, d.cy - d.r}, {d.cx + arm, d.cy - arm}, {d.cx + d.r, d.cy - arm},
+				{d.cx + d.r, d.cy + arm}, {d.cx + arm, d.cy + arm}, {d.cx + arm, d.cy + d.r}, {d.cx - arm, d.cy + d.r},
+				{d.cx - arm, d.cy + arm}, {d.cx - d.r, d.cy + arm}, {d.cx - d.r, d.cy - arm}, {d.cx - arm, d.cy - arm}};
+			draw->AddPolyline(outlinePoints, 12, outline, ImDrawFlags_Closed, thickness);
 		}
 		auto drawStick = [&](const Stick& s, const float* offset) {
 			draw->AddCircleFilled(ImVec2(s.cx, s.cy), s.r, fillIdle, 48);
