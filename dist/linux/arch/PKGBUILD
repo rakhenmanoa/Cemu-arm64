@@ -1,7 +1,7 @@
 # Maintainer: rakhenmanoa
 #
 # PKGBUILD local : compile le dépôt dans lequel il se trouve (pas de téléchargement
-# des sources). Prévu pour Arch Linux ARM (aarch64).
+# des sources). Prévu pour Arch Linux ARM (aarch64) et Arch Linux (x86_64).
 #
 # Usage, depuis ce dossier (dist/linux/arch) :
 #   makepkg -sf
@@ -14,8 +14,8 @@
 pkgname=cemu-arm64-git
 pkgver=r0
 pkgrel=1
-pkgdesc='Wii U emulator (build ARM64, depuis ce dépôt)'
-arch=('aarch64')
+pkgdesc='Wii U emulator (build ARM64 / x86_64, depuis ce dépôt)'
+arch=('x86_64' 'aarch64')
 url='https://github.com/cemu-project/Cemu'
 license=('MPL-2.0')
 depends=('gtk3' 'libgcrypt' 'libpulse' 'libsecret' 'systemd-libs' 'bluez-libs'
